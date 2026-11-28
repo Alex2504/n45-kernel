@@ -159,7 +159,7 @@ static void n72_v_update(struct drm_plane *plane, struct drm_atomic_commit *stat
 	struct n72_layer *l = to_layer(plane->dev);
 	struct n72_clcd *p = l->clcd;
 	struct drm_plane_state *ps = drm_atomic_get_new_plane_state(state, plane);
-	struct drm_crtc *crtc = &l->pipe.crtc;
+	struct drm_crtc *crtc = &l->crtc;
 	struct drm_pending_vblank_event *ev = crtc->state->event;
 	unsigned long flags;
 	int skip = 0;
@@ -220,7 +220,7 @@ int n72_v_plane_init(struct n72_layer *l)
 	/* the video layer, over this layer and under the launcher's */
 	memset(l->vtab, 0xff, sizeof(l->vtab));
 	drm_plane_helper_add(&l->video, &n72_v_helper_funcs);
-	ret = drm_universal_plane_init(drm, &l->video, drm_crtc_mask(&l->pipe.crtc),
+	ret = drm_universal_plane_init(drm, &l->video, drm_crtc_mask(&l->crtc),
 				       &n72_v_funcs, n72_v_formats,
 				       ARRAY_SIZE(n72_v_formats), NULL,
 				       DRM_PLANE_TYPE_OVERLAY, "video");

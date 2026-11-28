@@ -12,9 +12,10 @@
 #include <linux/workqueue.h>
 
 #include <drm/drm_connector.h>
+#include <drm/drm_crtc.h>
 #include <drm/drm_device.h>
+#include <drm/drm_encoder.h>
 #include <drm/drm_plane.h>
-#include <drm/drm_simple_kms_helper.h>
 
 #define CLCD_LAYER_EN	0x0004
 #define CLCD_IRQ_EN	0x0008
@@ -117,7 +118,9 @@ struct workqueue_struct;
 /* One RGB layer: a DRM device with one CRTC, one plane and one connector. */
 struct n72_layer {
 	struct drm_device drm;
-	struct drm_simple_display_pipe pipe;
+	struct drm_plane primary;
+	struct drm_crtc crtc;
+	struct drm_encoder encoder;
 	struct drm_connector conn;
 	struct n72_clcd *clcd;
 	unsigned int index;

@@ -92,7 +92,7 @@
 /* A vblank on one layer: count it and deliver a flip event that is due. */
 static void n72_layer_vblank(struct n72_layer *l, bool events)
 {
-	struct drm_crtc *crtc = &l->pipe.crtc;
+	struct drm_crtc *crtc = &l->crtc;
 	struct drm_pending_vblank_event *ev = NULL;
 	unsigned long flags;
 
@@ -188,9 +188,9 @@ void n72_vbl_hold_mie(struct n72_clcd *p, bool hold)
 }
 
 /* The interrupt and the timer run while any layer wants vblanks. */
-static int n72_enable_vblank(struct drm_simple_display_pipe *pipe)
+static int n72_enable_vblank(struct drm_crtc *crtc)
 {
-	struct n72_layer *l = to_layer(pipe->crtc.dev);
+	struct n72_layer *l = to_layer(crtc->dev);
 	struct n72_clcd *p = l->clcd;
 	unsigned long flags;
 	bool first;
@@ -207,9 +207,9 @@ static int n72_enable_vblank(struct drm_simple_display_pipe *pipe)
 	return 0;
 }
 
-static void n72_disable_vblank(struct drm_simple_display_pipe *pipe)
+static void n72_disable_vblank(struct drm_crtc *crtc)
 {
-	struct n72_layer *l = to_layer(pipe->crtc.dev);
+	struct n72_layer *l = to_layer(crtc->dev);
 	struct n72_clcd *p = l->clcd;
 	unsigned long flags;
 	bool last;
@@ -225,27 +225,49 @@ static void n72_disable_vblank(struct drm_simple_display_pipe *pipe)
 		hrtimer_cancel(&p->vbl_timer);
 }
 
-/* ------------------------------------------------------------ the pipes */
+/* ----------------------------------------------------- planes and CRTCs */
 
-static enum drm_mode_status n72_mode_valid(struct drm_simple_display_pipe *pipe,
-					   const struct drm_display_mode *mode)
+static enum drm_mode_status n72_crtc_mode_valid(struct drm_crtc *crtc,
+						const struct drm_display_mode *mode)
 {
 	return mode->hdisplay == N72_W && mode->vdisplay == N72_H ? MODE_OK : MODE_BAD;
 }
 
-static int n72_check(struct drm_simple_display_pipe *pipe,
-		     struct drm_plane_state *plane_state,
-		     struct drm_crtc_state *crtc_state)
+static int n72_crtc_atomic_check(struct drm_crtc *crtc,
+				 struct drm_atomic_commit *state)
 {
-	struct drm_framebuffer *fb = plane_state->fb;
+	struct drm_crtc_state *cs = drm_atomic_get_new_crtc_state(state, crtc);
+	int ret;
 
-	bool turned = plane_state->rotation & (DRM_MODE_ROTATE_90 | DRM_MODE_ROTATE_270);
+	if (cs->enable) {
+		ret = drm_atomic_helper_check_crtc_primary_plane(cs);
+		if (ret)
+			return ret;
+	}
+	return drm_atomic_add_affected_planes(state, crtc);
+}
 
-	if (!fb)
+static int n72_primary_plane_check(struct drm_plane *plane,
+				   struct drm_atomic_commit *state)
+{
+	struct drm_plane_state *ps = drm_atomic_get_new_plane_state(state, plane);
+	struct drm_framebuffer *fb = ps->fb;
+	struct drm_crtc_state *cs;
+	bool turned;
+	int ret;
+
+	if (!ps->crtc)
 		return 0;
+	cs = drm_atomic_get_new_crtc_state(state, ps->crtc);
+	ret = drm_atomic_helper_check_plane_state(ps, cs, DRM_PLANE_NO_SCALING,
+						  DRM_PLANE_NO_SCALING,
+						  false, false);
+	if (ret || !ps->visible || !fb)
+		return ret;
+	turned = ps->rotation & (DRM_MODE_ROTATE_90 | DRM_MODE_ROTATE_270);
 	/* turned, the picture is landscape: the layer turns it onto the panel */
 	if (fb->width < (turned ? N72_H : N72_W) || fb->height < (turned ? N72_W : N72_H) ||
-	    fb->pitches[0] % fb->format->cpp[0] || plane_state->src_x || plane_state->src_y)
+	    fb->pitches[0] % fb->format->cpp[0] || ps->src_x || ps->src_y)
 		return -EINVAL;
 	return 0;
 }
@@ -453,7 +475,7 @@ static void n72_scanout(struct n72_layer *l, struct drm_plane_state *ps,
 void n72_arm_event(struct n72_layer *l, struct drm_pending_vblank_event *event,
 		   int skip)
 {
-	struct drm_crtc *crtc = &l->pipe.crtc;
+	struct drm_crtc *crtc = &l->crtc;
 	unsigned long flags;
 
 	if (!event)
@@ -481,21 +503,22 @@ void n72_arm_event(struct n72_layer *l, struct drm_pending_vblank_event *event,
 	spin_unlock_irqrestore(&l->ev_lock, flags);
 }
 
-static void n72_enable(struct drm_simple_display_pipe *pipe,
-		       struct drm_crtc_state *crtc_state,
-		       struct drm_plane_state *plane_state)
+static void n72_crtc_enable(struct drm_crtc *crtc,
+			    struct drm_atomic_commit *state)
 {
-	struct n72_layer *l = to_layer(pipe->crtc.dev);
-	struct drm_pending_vblank_event *ev = crtc_state->event;
+	struct n72_layer *l = to_layer(crtc->dev);
+	struct drm_crtc_state *cs = crtc->state;
+	struct drm_pending_vblank_event *ev = cs->event;
 
-	drm_crtc_vblank_on(&pipe->crtc);
-	crtc_state->event = NULL;
-	n72_scanout(l, plane_state, ev, true);
+	drm_crtc_vblank_on(crtc);
+	cs->event = NULL;
+	n72_scanout(l, l->primary.state, ev, true);
 }
 
-static void n72_disable(struct drm_simple_display_pipe *pipe)
+static void n72_crtc_disable(struct drm_crtc *crtc,
+			     struct drm_atomic_commit *state)
 {
-	struct n72_layer *l = to_layer(pipe->crtc.dev);
+	struct n72_layer *l = to_layer(crtc->dev);
 	struct n72_clcd *p = l->clcd;
 	unsigned long flags;
 
@@ -510,14 +533,14 @@ static void n72_disable(struct drm_simple_display_pipe *pipe)
 			n72_shell_set(l, NULL);
 		spin_unlock_irqrestore(&p->reg_lock, flags);
 	}
-	drm_crtc_vblank_off(&pipe->crtc);
+	drm_crtc_vblank_off(crtc);
 }
 
-static void n72_update(struct drm_simple_display_pipe *pipe,
-		       struct drm_plane_state *old_state)
+static void n72_plane_update(struct drm_plane *plane,
+			     struct drm_atomic_commit *state)
 {
-	struct n72_layer *l = to_layer(pipe->crtc.dev);
-	struct drm_crtc *crtc = &pipe->crtc;
+	struct n72_layer *l = to_layer(plane->dev);
+	struct drm_crtc *crtc = &l->crtc;
 	struct drm_pending_vblank_event *ev = crtc->state->event;
 
 	crtc->state->event = NULL;
@@ -529,32 +552,57 @@ static void n72_update(struct drm_simple_display_pipe *pipe,
 		}
 		return;
 	}
-	n72_scanout(l, pipe->plane.state, ev, false);
+	n72_scanout(l, plane->state, ev, false);
 }
 
-static void n72_shell_plane_update(struct drm_plane *plane,
-				   struct drm_atomic_commit *state)
+static bool n72_format_mod_supported(struct drm_plane *plane, u32 format,
+				     u64 modifier)
 {
-	struct n72_layer *l = to_layer(plane->dev);
-	struct drm_plane_state *old_state = drm_atomic_get_old_plane_state(state, plane);
-
-	n72_update(&l->pipe, old_state);
+	return modifier == DRM_FORMAT_MOD_LINEAR;
 }
+
+static const struct drm_plane_helper_funcs n72_primary_plane_helper_funcs = {
+	.prepare_fb = drm_gem_plane_helper_prepare_fb,
+	.atomic_check = n72_primary_plane_check,
+	.atomic_update = n72_plane_update,
+};
 
 static const struct drm_plane_helper_funcs n72_shell_plane_helper_funcs = {
 	.prepare_fb = drm_gem_plane_helper_prepare_fb,
 	.atomic_check = n72_shell_plane_check,
-	.atomic_update = n72_shell_plane_update,
+	.atomic_update = n72_plane_update,
 };
 
-static const struct drm_simple_display_pipe_funcs n72_pipe_funcs = {
-	.mode_valid = n72_mode_valid,
-	.check = n72_check,
-	.enable = n72_enable,
-	.disable = n72_disable,
-	.update = n72_update,
+static const struct drm_plane_funcs n72_plane_funcs = {
+	.update_plane = drm_atomic_helper_update_plane,
+	.disable_plane = drm_atomic_helper_disable_plane,
+	.destroy = drm_plane_cleanup,
+	.reset = drm_atomic_helper_plane_reset,
+	.atomic_duplicate_state = drm_atomic_helper_plane_duplicate_state,
+	.atomic_destroy_state = drm_atomic_helper_plane_destroy_state,
+	.format_mod_supported = n72_format_mod_supported,
+};
+
+static const struct drm_crtc_helper_funcs n72_crtc_helper_funcs = {
+	.mode_valid = n72_crtc_mode_valid,
+	.atomic_check = n72_crtc_atomic_check,
+	.atomic_enable = n72_crtc_enable,
+	.atomic_disable = n72_crtc_disable,
+};
+
+static const struct drm_crtc_funcs n72_crtc_funcs = {
+	.reset = drm_atomic_helper_crtc_reset,
+	.destroy = drm_crtc_cleanup,
+	.set_config = drm_atomic_helper_set_config,
+	.page_flip = drm_atomic_helper_page_flip,
+	.atomic_duplicate_state = drm_atomic_helper_crtc_duplicate_state,
+	.atomic_destroy_state = drm_atomic_helper_crtc_destroy_state,
 	.enable_vblank = n72_enable_vblank,
 	.disable_vblank = n72_disable_vblank,
+};
+
+static const struct drm_encoder_funcs n72_encoder_funcs = {
+	.destroy = drm_encoder_cleanup,
 };
 
 static const u32 n72_formats[] = {
@@ -604,7 +652,7 @@ static int n72_atomic_check(struct drm_device *dev, struct drm_atomic_commit *st
 	if (ret)
 		return ret;
 
-	cs = drm_atomic_get_new_crtc_state(state, &l->pipe.crtc);
+	cs = drm_atomic_get_new_crtc_state(state, &l->crtc);
 	if (cs && cs->color_mgmt_changed && cs->gamma_lut &&
 	    cs->gamma_lut->length != 256 * sizeof(struct drm_color_lut))
 		return -EINVAL;
@@ -615,7 +663,7 @@ static void n72_commit_tail(struct drm_atomic_commit *old_state)
 {
 	struct drm_device *dev = old_state->dev;
 	struct n72_layer *l = to_layer(dev);
-	struct drm_crtc *crtc = &l->pipe.crtc;
+	struct drm_crtc *crtc = &l->crtc;
 	struct drm_crtc_state *cs = drm_atomic_get_new_crtc_state(old_state, crtc);
 
 	drm_atomic_helper_wait_for_fences(dev, old_state, false);
@@ -758,25 +806,47 @@ static struct n72_layer *n72_layer_create(struct n72_clcd *p, unsigned int index
 				 index ? DRM_MODE_CONNECTOR_VIRTUAL : DRM_MODE_CONNECTOR_DSI);
 	if (ret)
 		return ERR_PTR(ret);
-	ret = drm_simple_display_pipe_init(drm, &l->pipe, &n72_pipe_funcs,
-					   index ? n72_shell_formats : n72_formats,
-					   index ? ARRAY_SIZE(n72_shell_formats) :
-						   ARRAY_SIZE(n72_formats),
-					   NULL, &l->conn);
+	drm_plane_helper_add(&l->primary,
+			     index ? &n72_shell_plane_helper_funcs :
+				     &n72_primary_plane_helper_funcs);
+	ret = drm_universal_plane_init(drm, &l->primary, 0, &n72_plane_funcs,
+				       index ? n72_shell_formats : n72_formats,
+				       index ? ARRAY_SIZE(n72_shell_formats) :
+					       ARRAY_SIZE(n72_formats),
+				       NULL, DRM_PLANE_TYPE_PRIMARY, NULL);
 	if (ret)
 		return ERR_PTR(ret);
-	if (index)
-		drm_plane_helper_add(&l->pipe.plane, &n72_shell_plane_helper_funcs);
+	ret = drm_plane_create_blend_mode_property(&l->primary,
+			index ? BIT(DRM_MODE_BLEND_PREMULTI) :
+				BIT(DRM_MODE_BLEND_PIXEL_NONE));
+	if (ret)
+		return ERR_PTR(ret);
 	/* the layer turns a landscape picture onto the panel (n72_write_fb) */
-	ret = drm_plane_create_rotation_property(&l->pipe.plane, DRM_MODE_ROTATE_0,
+	ret = drm_plane_create_rotation_property(&l->primary, DRM_MODE_ROTATE_0,
 						 DRM_MODE_ROTATE_0 | DRM_MODE_ROTATE_90 |
 						 DRM_MODE_ROTATE_270);
 	if (ret)
 		return ERR_PTR(ret);
-	ret = drm_mode_crtc_set_gamma_size(&l->pipe.crtc, 256);
+
+	drm_crtc_helper_add(&l->crtc, &n72_crtc_helper_funcs);
+	ret = drm_crtc_init_with_planes(drm, &l->crtc, &l->primary, NULL,
+					&n72_crtc_funcs, NULL);
 	if (ret)
 		return ERR_PTR(ret);
-	drm_crtc_enable_color_mgmt(&l->pipe.crtc, 0, false, 256);
+
+	l->encoder.possible_crtcs = drm_crtc_mask(&l->crtc);
+	ret = drm_encoder_init(drm, &l->encoder, &n72_encoder_funcs,
+			       DRM_MODE_ENCODER_NONE, NULL);
+	if (ret)
+		return ERR_PTR(ret);
+	ret = drm_connector_attach_encoder(&l->conn, &l->encoder);
+	if (ret)
+		return ERR_PTR(ret);
+
+	ret = drm_mode_crtc_set_gamma_size(&l->crtc, 256);
+	if (ret)
+		return ERR_PTR(ret);
+	drm_crtc_enable_color_mgmt(&l->crtc, 0, false, 256);
 	if (!index) {
 		ret = n72_v_plane_init(l);
 		if (ret)
@@ -1006,7 +1076,7 @@ static int n72_lcd_event(struct notifier_block *nb, unsigned long event, void *d
 	 * now, on or off.
 	 */
 	for (i = 0; i < N72_LAYERS; i++)
-		drm_modeset_lock(&p->layer[i]->pipe.plane.mutex, NULL);
+		drm_modeset_lock(&p->layer[i]->primary.mutex, NULL);
 	drm_modeset_lock(&p->layer[0]->video.mutex, NULL);
 	spin_lock_irqsave(&p->reg_lock, flags);
 	WRITE_ONCE(p->blanked, false);
@@ -1015,7 +1085,7 @@ static int n72_lcd_event(struct notifier_block *nb, unsigned long event, void *d
 			n72_clcd_write_bg_color_locked(p);
 		for (i = 0; i < N72_LAYERS; i++) {
 			struct n72_layer *l = p->layer[i];
-			struct drm_plane_state *ps = l->pipe.plane.state;
+			struct drm_plane_state *ps = l->primary.state;
 			bool shown = ps && ps->fb && ps->crtc && ps->crtc->state->active;
 
 			if (i)
@@ -1045,7 +1115,7 @@ static int n72_lcd_event(struct notifier_block *nb, unsigned long event, void *d
 	spin_unlock_irqrestore(&p->reg_lock, flags);
 	drm_modeset_unlock(&p->layer[0]->video.mutex);
 	for (i = N72_LAYERS; i-- > 0;)
-		drm_modeset_unlock(&p->layer[i]->pipe.plane.mutex);
+		drm_modeset_unlock(&p->layer[i]->primary.mutex);
 	enable_irq(p->irq);
 	schedule_work(&p->lut_restore_work);
 	return NOTIFY_OK;
