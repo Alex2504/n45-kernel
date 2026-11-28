@@ -15,3 +15,6 @@ obj-$(CONFIG_TINYDRM_ILI9486)		+= ili9486.o
 obj-$(CONFIG_TINYDRM_MI0283QT)		+= mi0283qt.o
 obj-$(CONFIG_TINYDRM_REPAPER)		+= repaper.o
 obj-$(CONFIG_TINYDRM_SHARP_MEMORY)	+= sharp-memory.o
+obj-$(CONFIG_DRM_N72_LCD)		+= n72-lcd.o
+n72-clcd-drm-y				:= n72-clcd.o n72-clcd-video.o n72-clcd-mie.o
+obj-$(CONFIG_DRM_N72_CLCD)		+= n72-clcd-drm.o
