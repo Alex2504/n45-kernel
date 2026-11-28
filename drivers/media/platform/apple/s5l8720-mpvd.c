@@ -413,7 +413,7 @@ static void mpvd_device_run(void *priv)
 	md->cur = ctx;
 	spin_unlock_irqrestore(&md->job_lock, flags);
 	/* armed before the start: a picture can end before this function does */
-	mod_delayed_work(system_wq, &md->timeout, msecs_to_jiffies(MPVD_TIMEOUT_MS));
+	mod_delayed_work(system_percpu_wq, &md->timeout, msecs_to_jiffies(MPVD_TIMEOUT_MS));
 
 	ret = mpvd_hw_picture(ctx, &vop,
 			      vb2_dma_contig_plane_dma_addr(&src->vb2_buf, 0) + vop.offset,

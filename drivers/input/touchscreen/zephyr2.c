@@ -944,12 +944,19 @@ static const struct of_device_id z2_of_match[] = {
 };
 MODULE_DEVICE_TABLE(of, z2_of_match);
 
+static const struct spi_device_id z2_id_table[] = {
+	{ "n72-multitouch", 0 },
+	{ }
+};
+MODULE_DEVICE_TABLE(spi, z2_id_table);
+
 static struct spi_driver z2_driver = {
 	.driver = {
 		.name = "zephyr2",
 		.of_match_table = z2_of_match,
 		.pm = pm_sleep_ptr(&z2_pm_ops),
 	},
+	.id_table = z2_id_table,
 	.probe = z2_probe,
 };
 module_spi_driver(z2_driver);

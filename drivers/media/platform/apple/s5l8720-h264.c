@@ -188,7 +188,7 @@ static void h264_device_run(void *priv)
 	hd->cur = ctx;
 	spin_unlock_irqrestore(&hd->job_lock, flags);
 	/* armed before the start: a slice can end before this function does */
-	mod_delayed_work(system_wq, &hd->timeout,
+	mod_delayed_work(system_percpu_wq, &hd->timeout,
 			 msecs_to_jiffies(H_SLICE_TIMEOUT_MS));
 
 	/* the size the buffers were made for is the size the block is told */

@@ -382,7 +382,7 @@ static void sc_device_run(void *priv)
 	sc->cur = ctx;
 	spin_unlock_irqrestore(&sc->job_lock, flags);
 	/* armed before the start: a job can end before this function does */
-	mod_delayed_work(system_wq, &sc->timeout,
+	mod_delayed_work(system_percpu_wq, &sc->timeout,
 			 msecs_to_jiffies(SC_JOB_TIMEOUT_MS));
 
 	ret = sc_hw_start(ctx, vb2_dma_contig_plane_dma_addr(&src->vb2_buf, 0),

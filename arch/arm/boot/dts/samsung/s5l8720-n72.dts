@@ -417,6 +417,8 @@
 			clock-names = "apb_pclk";
 			lli-bus-interface-ahb2;
 			mem-bus-interface-ahb2;
+			memcpy-burst-size = <1>;
+			memcpy-bus-width = <8>;
 			#dma-cells = <2>;
 		};
 

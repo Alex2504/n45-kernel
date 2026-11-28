@@ -395,7 +395,7 @@ static blk_status_t n72_queue_rq(struct blk_mq_hw_ctx *hctx,
 		if ((rq->cmd_flags & REQ_FUA) && n72_wb_flush(nd))
 			st = BLK_STS_IOERR;
 		else
-			mod_delayed_work(system_wq, &nd->wb_work, N72_WB_DELAY);
+			mod_delayed_work(system_percpu_wq, &nd->wb_work, N72_WB_DELAY);
 	} else if (p->image) {
 		nd->st_rd_sect += blk_rq_sectors(rq);
 	}

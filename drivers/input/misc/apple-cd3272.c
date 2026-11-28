@@ -441,7 +441,7 @@ static irqreturn_t cd_hp_irq(int irq, void *data)
 	 * A jack change or an event of the chip (the PMU cannot tell which):
 	 * the service routine looks at the jack and at the chip's status.
 	 */
-	mod_delayed_work(system_wq, &cd->work, 0);
+	mod_delayed_work(system_percpu_wq, &cd->work, 0);
 	return IRQ_HANDLED;
 }
 
@@ -450,7 +450,7 @@ static int cd_open(struct input_dev *dev)
 	struct cd3272 *cd = input_get_drvdata(dev);
 
 	cd->opened = true;
-	mod_delayed_work(system_wq, &cd->work, 0);
+	mod_delayed_work(system_percpu_wq, &cd->work, 0);
 	return 0;
 }
 
@@ -535,23 +535,7 @@ static int cd_probe(struct i2c_client *client)
 	cd->rev = rev;
 	dev_info(dev, "CD3272 revision 0x%02x\n", cd->rev);
 
-	/*
-	 * The jack line belongs to the sound card (its headphone jack), which
-	 * asks for it exclusively: come second. If nobody holds the line yet,
-	 * give it back and wait for the card.
-	 */
-	if (device_property_present(dev, "hp-det-gpios")) {
-		struct gpio_desc *g = gpiod_get_optional(dev, "hp-det", GPIOD_IN);
-
-		if (!IS_ERR_OR_NULL(g)) {
-			gpiod_put(g);
-			return dev_err_probe(dev, -EPROBE_DEFER,
-					     "waiting for the sound card to take the jack line\n");
-		}
-	}
-	cd->hp_det = devm_gpiod_get_optional(dev, "hp-det",
-					     GPIOD_IN |
-					     GPIOD_FLAGS_BIT_NONEXCLUSIVE);
+	cd->hp_det = devm_gpiod_get_optional(dev, "hp-det", GPIOD_IN);
 	if (IS_ERR(cd->hp_det))
 		return dev_err_probe(dev, PTR_ERR(cd->hp_det),
 				     "hp-det gpio\n");

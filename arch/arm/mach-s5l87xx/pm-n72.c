@@ -321,17 +321,18 @@ static const struct platform_suspend_ops n72_suspend_ops = {
  */
 static int n72_syscore_suspend(void *data)
 {
+	struct n72_sleep *s = data;
 	int i;
 
-	if (!n72s)
+	if (!s)
 		return 0;
 	for (i = 0; i < N72_NGATES; i++)
-		n72s->gates[i] = readl(n72s->clk + n72_gate_regs[i]);
-	for (i = 0; i < ARRAY_SIZE(n72s->clkregs); i++)
-		n72s->clkregs[i] = readl(n72s->clk + i * 4);
-	if (n72s->sysctrl) {
-		n72s->pwr_set = readl(n72s->sysctrl + PWR_SETSTATE);
-		n72s->pwr_state = readl(n72s->sysctrl + PWR_STATE);
+		s->gates[i] = readl(s->clk + n72_gate_regs[i]);
+	for (i = 0; i < ARRAY_SIZE(s->clkregs); i++)
+		s->clkregs[i] = readl(s->clk + i * 4);
+	if (s->sysctrl) {
+		s->pwr_set = readl(s->sysctrl + PWR_SETSTATE);
+		s->pwr_state = readl(s->sysctrl + PWR_STATE);
 	}
 	return 0;
 }
@@ -361,28 +362,29 @@ static void n72_power_domains_restore(struct n72_sleep *s)
 
 static void n72_syscore_resume(void *data)
 {
+	struct n72_sleep *s = data;
 	int i;
 
-	if (!n72s || pm_suspend_target_state != PM_SUSPEND_MEM)
+	if (!s || pm_suspend_target_state != PM_SUSPEND_MEM)
 		return;
-	n72_power_domains_restore(n72s);
+	n72_power_domains_restore(s);
 	/*
 	 * Everything else iBSS set and LLB does not (on the N72 at least 0x28,
 	 * 0x54 and 0x60; without them the USB PHY gets no clock and dwc2
 	 * cannot even enter device mode): write back what Linux had. 0x40 is
 	 * the read-only PLL lock status.
 	 */
-	for (i = 0; i < ARRAY_SIZE(n72s->clkregs); i++) {
-		u32 now = readl(n72s->clk + i * 4);
+	for (i = 0; i < ARRAY_SIZE(s->clkregs); i++) {
+		u32 now = readl(s->clk + i * 4);
 
-		if (now == n72s->clkregs[i] || i * 4 == 0x40)
+		if (now == s->clkregs[i] || i * 4 == 0x40)
 			continue;
 		pr_info("n72-sleep: clock reg %02x: %08x before, %08x after wake; restored\n",
-			i * 4, n72s->clkregs[i], now);
-		writel(n72s->clkregs[i], n72s->clk + i * 4);
+			i * 4, s->clkregs[i], now);
+		writel(s->clkregs[i], s->clk + i * 4);
 	}
 	for (i = 0; i < N72_NGATES; i++)
-		writel(n72s->gates[i], n72s->clk + n72_gate_regs[i]);
+		writel(s->gates[i], s->clk + n72_gate_regs[i]);
 }
 
 static int n72_pm_notify(struct notifier_block *nb, unsigned long event, void *unused)
@@ -473,8 +475,10 @@ builtin_platform_driver(n72_sleep_driver);
  */
 static int __init n72_sleep_syscore_init(void)
 {
-	if (n72s)
+	if (n72s) {
+		n72_syscore.data = n72s;
 		register_syscore(&n72_syscore);
+	}
 	return 0;
 }
 late_initcall_sync(n72_sleep_syscore_init);

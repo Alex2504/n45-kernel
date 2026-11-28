@@ -369,7 +369,7 @@ int mbx_ta_frame(struct apple_mbx *mbx, struct mbx_ta_frame *f, const u32 __user
 		}
 		mbx_wake_locked(mbx);
 		mbx->last_use = jiffies;
-		mod_delayed_work(system_wq, &mbx->idle_work, msecs_to_jiffies(MBX_IDLE_GATE_MS));
+		mod_delayed_work(system_percpu_wq, &mbx->idle_work, msecs_to_jiffies(MBX_IDLE_GATE_MS));
 	} else {
 		/*
 		 * A synchronous frame (a compositor's labels, read back at once)

@@ -323,7 +323,7 @@ static int mbx_begin_ex(struct apple_mbx *mbx, bool drain)
 	ret = mbx_wake_locked(mbx);
 	mbx_idle(mbx);
 	mbx->last_use = jiffies;
-	mod_delayed_work(system_wq, &mbx->idle_work,
+	mod_delayed_work(system_percpu_wq, &mbx->idle_work,
 			 msecs_to_jiffies(MBX_IDLE_GATE_MS));
 	return ret;
 }
@@ -348,7 +348,7 @@ static void mbx_idle_work(struct work_struct *work)
 	mutex_lock(&mbx->lock);
 	if (!mbx->gated) {
 		if (mbx->pending || !mbx_ta_empty(mbx) || time_before(jiffies, mbx->last_use + idle))
-			mod_delayed_work(system_wq, &mbx->idle_work, idle);
+			mod_delayed_work(system_percpu_wq, &mbx->idle_work, idle);
 		else
 			mbx_gate_locked(mbx);
 	}

@@ -205,7 +205,7 @@ static int isl29003_cal_start_d1(struct isl29003_data *data)
 		return ret;
 	}
 	data->meas_state = 1;
-	mod_delayed_work(system_wq, &data->poll_work, msecs_to_jiffies(90));
+	mod_delayed_work(system_percpu_wq, &data->poll_work, msecs_to_jiffies(90));
 	return 0;
 }
 
@@ -240,11 +240,11 @@ static int isl29003_cal_step(struct isl29003_data *data)
 							ISL29003_CAL_RES_12BIT);
 		if (ret) {
 			data->meas_state = 0;
-			mod_delayed_work(system_wq, &data->poll_work, msecs_to_jiffies(500));
+			mod_delayed_work(system_percpu_wq, &data->poll_work, msecs_to_jiffies(500));
 			return ret;
 		}
 		data->meas_state = 2;
-		mod_delayed_work(system_wq, &data->poll_work, msecs_to_jiffies(90));
+		mod_delayed_work(system_percpu_wq, &data->poll_work, msecs_to_jiffies(90));
 		return 0;
 	}
 
@@ -252,7 +252,7 @@ static int isl29003_cal_step(struct isl29003_data *data)
 		   isl29003_calc_calibrated_lux(data, data->d1, raw));
 	i2c_smbus_write_byte_data(client, ISL29003_REG_COMMAND, ISL29003_ADC_PD);
 	data->meas_state = 0;
-	mod_delayed_work(system_wq, &data->poll_work, msecs_to_jiffies(500));
+	mod_delayed_work(system_percpu_wq, &data->poll_work, msecs_to_jiffies(500));
 	return 0;
 }
 
