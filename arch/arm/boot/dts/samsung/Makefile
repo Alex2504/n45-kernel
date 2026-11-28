@@ -56,3 +56,5 @@ dtb-$(CONFIG_ARCH_S5PV210) += \
 	s5pv210-smdkc110.dtb \
 	s5pv210-smdkv210.dtb \
 	s5pv210-torbreck.dtb
+dtb-$(CONFIG_CPU_S5L8720) += \
+	s5l8720-n72.dtb
