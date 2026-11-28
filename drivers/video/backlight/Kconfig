@@ -529,6 +529,17 @@ config BACKLIGHT_LED
 	  If you have a LCD backlight adjustable by LED class driver, say Y
 	  to enable this driver.
 
+config BACKLIGHT_APPLE_N72_PMU
+	tristate "Apple iPod touch 2G PMU backlight"
+	depends on MFD_APPLE_N72_PMU
+	default MFD_APPLE_N72_PMU
+	help
+	  The display backlight of the Apple iPod touch 2nd generation (N72),
+	  which its PMU drives.
+
+	  This driver can also be built as a module. If so, the module
+	  will be called apple-n72-pmu-backlight.
+
 endif # BACKLIGHT_CLASS_DEVICE
 
 endmenu
