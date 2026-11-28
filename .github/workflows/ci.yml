@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [n72]
+    tags: ["v*"]
   pull_request:
     branches: [n72]
 
