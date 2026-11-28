@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0
+
+config ARCH_S5L87XX
+	bool "Samsung/Apple S5L87XX"
+
+if ARCH_S5L87XX
+
+endif
