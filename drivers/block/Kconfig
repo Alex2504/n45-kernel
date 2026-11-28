@@ -372,4 +372,6 @@ config BLK_DEV_ZONED_LOOP
 
 	  If unsure, say N.
 
+source "drivers/block/n72-nand/Kconfig"
+
 endif # BLK_DEV
