@@ -3,6 +3,10 @@
  * Copyright (c) 2025 __gsch
  *
  * S5L8720 timer driver, based on code by Sergiusz 'q3k' Bazanski
+ *
+ * Also drives the S5L8900 timer, which has the same channel E and 64-bit
+ * counter layout; only the IRQ latch register moved (0xf8 instead of 0x118,
+ * per openiBoot and the iDroid kernel).
  */
 
 #include <linux/clk.h>
@@ -26,7 +30,8 @@
 #define REG_CNT     0x14
 
 #define REG_IRQSTAT 0x10000
-#define REG_IRQLATCH 0x118
+#define S5L8720_REG_IRQLATCH 0x118
+#define S5L8900_REG_IRQLATCH 0x0f8
 
 #define CMD_STOP  (0<<0)
 #define CMD_START (1<<0)
@@ -48,6 +53,7 @@
 
 struct s5l8720_tcu {
 	void __iomem *base;
+	u32 irqlatch;		/* offset of the IRQ latch register */
 };
 
 static struct s5l8720_tcu *s5l8720_tcu;
@@ -67,7 +73,7 @@ static inline void s5l8720_timer_ack(struct s5l8720_tcu *timer)
 	u32 stat;
 
 	stat = readl(timer->base + REG_IRQSTAT);
-	writel(stat, timer->base + REG_IRQLATCH);
+	writel(stat, timer->base + timer->irqlatch);
 }
 
 static u64 s5l8720_clocksource_read(struct clocksource *c)
@@ -170,7 +176,7 @@ static struct clocksource s5l8720_clocksource = {
 	.resume	= s5l8720_cs_resume,
 };
 
-static int __init s5l8720_timer_init(struct device_node *np)
+static int __init s5l87xx_timer_init(struct device_node *np, u32 irqlatch)
 {
 	int irq;
 	unsigned long flags = IRQF_TIMER | IRQF_IRQPOLL;
@@ -189,6 +195,7 @@ static int __init s5l8720_timer_init(struct device_node *np)
 		goto out_free;
 	}
 
+	tcu->irqlatch = irqlatch;
 	s5l8720_tcu = tcu;
 
 	irq = irq_of_parse_and_map(np, 0);
@@ -230,6 +237,17 @@ out_free:
 	return ret;
 }
 
+static int __init s5l8720_timer_init(struct device_node *np)
+{
+	return s5l87xx_timer_init(np, S5L8720_REG_IRQLATCH);
+}
+
+static int __init s5l8900_timer_init(struct device_node *np)
+{
+	return s5l87xx_timer_init(np, S5L8900_REG_IRQLATCH);
+}
+
 TIMER_OF_DECLARE(s5l8720_timer, "samsung,s5l8720-timer", s5l8720_timer_init);
+TIMER_OF_DECLARE(s5l8900_timer, "samsung,s5l8900-timer", s5l8900_timer_init);
 
 #endif
