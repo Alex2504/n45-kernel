@@ -32,9 +32,10 @@
 		stdout-path = "serial0:115200n8";
 
 		/*
-		 * The display is not set up yet: the bootloader that will hand
-		 * it over (U-Boot) does not exist for N45. openiBoot drew an
-		 * RGB565 window; iOS's iBoot leaves one at 0x0fe00000.
+		 * Filled in and enabled by U-Boot (ft_board_setup ->
+		 * fdt_simplefb_enable_and_mem_rsv) with the CLCD window it
+		 * adopted from iBoot (window 2 in recovery mode). The values
+		 * here are placeholders.
 		 */
 		framebuffer0: framebuffer@fe00000 {
 			compatible = "simple-framebuffer";
@@ -111,7 +112,9 @@
 		/*
 		 * Dock connector UART. Same address and interrupt as UART0 on
 		 * the S5L8720. The bootloader already muxes its pins, so there
-		 * is no pinctrl yet.
+		 * is no pinctrl yet. Disabled while there is no serial cable:
+		 * if the TX FIFO never drains, a console on it can stall the
+		 * kernel (see n72 U-Boot's s5l8720-n72.dts).
 		 */
 		uart0: serial@3cc00000 {
 			compatible = "apple,s5l-uart";
@@ -121,7 +124,7 @@
 			reg-io-width = <4>;
 			interrupt-parent = <&vic0>;
 			interrupts = <24>;
-			status = "okay";
+			status = "disabled";
 		};
 	};
 };
