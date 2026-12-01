@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: GPL-2.0+
+/*
+ * Apple S5L8900 SoC
+ * Board name: N45AP
+ * Product name: iPod touch (1st generation)
+ *
+ * First bring-up tree: only the blocks needed to reach a shell on the
+ * dock-connector serial port (interrupt controllers, timer, UART0).
+ *
+ * Addresses and interrupts come from openiBoot (plat-s5l8900), the iDroid
+ * 2.6.32 kernel (mach-apple_iphone) and qemu-ios (ipod_touch_1g); see
+ * docs/hardware-map.md in the n45-linux repository. Blocks that sit at the
+ * same address with the same interrupt as on the S5L8720 (N72) reuse its
+ * drivers.
+ */
+/dts-v1/;
+
+/ {
+	#address-cells = <1>;
+	#size-cells = <1>;
+	model = "Apple iPod touch (1st generation)";
+	compatible = "apple,n45", "samsung,s5l8900";
+
+	aliases {
+		serial0 = &uart0;
+	};
+
+	chosen {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+		stdout-path = "serial0:115200n8";
+
+		/*
+		 * The display is not set up yet: the bootloader that will hand
+		 * it over (U-Boot) does not exist for N45. openiBoot drew an
+		 * RGB565 window; iOS's iBoot leaves one at 0x0fe00000.
+		 */
+		framebuffer0: framebuffer@fe00000 {
+			compatible = "simple-framebuffer";
+			reg = <0x0fe00000 0x4b000>;
+			width = <320>;
+			height = <480>;
+			stride = <640>;
+			format = "r5g6b5";
+			status = "disabled";
+		};
+	};
+
+	/*
+	 * 24 MHz fixed clock. openiBoot: FixedFrequency = 2 x 12 MHz base;
+	 * the UARTs use it (EXT_UCLK0), like nclk on the N72.
+	 */
+	nclk: external_clock {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <24000000>;
+		clock-output-names = "nclk";
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		cpu@0 {
+			device_type = "cpu";
+			reg = <0>;
+			compatible = "arm,arm1176jzf-s";
+		};
+	};
+
+	/* 128 MiB of SDRAM (qemu-ios RAM_MEM_BASE). */
+	memory@8000000 {
+		device_type = "memory";
+		reg = <0x08000000 0x08000000>;
+	};
+
+	soc {
+		compatible = "simple-bus";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		/* Same addresses as on the S5L8720. */
+		vic0: interrupt-controller@38e00000 {
+			compatible = "arm,pl192-vic";
+			interrupt-controller;
+			reg = <0x38e00000 0x1000>;
+			#interrupt-cells = <1>;
+		};
+
+		vic1: interrupt-controller@38e01000 {
+			compatible = "arm,pl192-vic";
+			interrupt-controller;
+			reg = <0x38e01000 0x1000>;
+			#interrupt-cells = <1>;
+		};
+
+		/*
+		 * Timer E (clock events) and the 64-bit counter (clocksource).
+		 * Counter rate: openiBoot TicksPerSec = 12 MHz.
+		 */
+		timer: timer@3e200000 {
+			compatible = "samsung,s5l8900-timer";
+			reg = <0x3e200000 0x20000>;
+			clock-frequency = <12000000>;
+			interrupt-parent = <&vic0>;
+			interrupts = <7>;
+		};
+
+		/*
+		 * Dock connector UART. Same address and interrupt as UART0 on
+		 * the S5L8720. The bootloader already muxes its pins, so there
+		 * is no pinctrl yet.
+		 */
+		uart0: serial@3cc00000 {
+			compatible = "apple,s5l-uart";
+			reg = <0x3cc00000 0x3c>;
+			clocks = <&nclk>, <&nclk>;
+			clock-names = "uart", "clk_uart_baud0";
+			reg-io-width = <4>;
+			interrupt-parent = <&vic0>;
+			interrupts = <24>;
+			status = "okay";
+		};
+	};
+};

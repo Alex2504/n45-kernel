@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/arm/samsung/apple,n45.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Apple iPod touch 1G (N45) board
+
+maintainers:
+  - Alex2504 <alex2504@users.noreply.github.com>
+
+description:
+  Board compatible of the iPod touch 1st generation (N45AP), built around the
+  Samsung/Apple S5L8900 SoC.
+
+properties:
+  $nodename:
+    const: /
+  compatible:
+    items:
+      - const: apple,n45
+      - const: samsung,s5l8900
+
+additionalProperties: true

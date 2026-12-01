@@ -5,6 +5,18 @@ config ARCH_S5L87XX
 
 if ARCH_S5L87XX
 
+config CPU_S5L8900
+	bool "Enable S5L8900 (iPod touch 1st Generation / N45) CPU support"
+	select ARCH_MULTI_V6
+	select ARM_AMBA
+	select ARM_VIC
+	select HAVE_SHARED_GPIOS
+	help
+	  Enable support for the Samsung/Apple S5L8900 SoC (ARM1176JZF-S),
+	  as found in the iPod touch 1st generation (N45), the original
+	  iPhone (M68) and the iPhone 3G (N82). The S5L8720 grew out of
+	  this SoC and shares many of its blocks.
+
 config CPU_S5L8720
 	bool "Enable S5L8720 (iPod touch 2nd Generation / N72) CPU support"
 	select ARCH_MULTI_V6
