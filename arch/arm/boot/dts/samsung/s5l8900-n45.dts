@@ -120,8 +120,14 @@
 		 * USB 2.0 OTG: DWC2 core and PHY at the same addresses and IRQ
 		 * as on the S5L8720. The USB power domain (0x200 at 0x39a00000)
 		 * and clock gates (OTG 0x02, PHY 0x23, EDRAM 0x1b) are left on
-		 * by U-Boot. FIFOs as on N72 (usable FIFO RAM there ends at word
-		 * 704; not measured on N45 yet).
+		 * by U-Boot.
+		 *
+		 * Unlike N72, this core has shared FIFOs ("EPs: 9, shared fifos,
+		 * 2080 entries in SPRAM"): every IN endpoint transmits through
+		 * the non-periodic TX FIFO, which must hold at least a 512-byte
+		 * high-speed bulk packet. Sizes as openiBoot uses on the 1G:
+		 * RX 0x1c0 and NP TX 0x1c0 words. The per-endpoint TX FIFOs are
+		 * unused in shared mode; keep them small.
 		 */
 		usbphy: usbphy@3c400000 {
 			compatible = "apple,s5l8900-otgphy";
@@ -139,8 +145,8 @@
 			/* No S5L8900 clock driver yet: the gate stays as U-Boot left it. */
 			clocks = <&nclk>;
 			clock-names = "otg";
-			g-rx-fifo-size = <280>;
-			g-np-tx-fifo-size = <32>;
+			g-rx-fifo-size = <448>;
+			g-np-tx-fifo-size = <448>;
 			g-tx-fifo-size = <128 16 16 16 16 16 16 16>;
 			dr_mode = "peripheral";
 		};
