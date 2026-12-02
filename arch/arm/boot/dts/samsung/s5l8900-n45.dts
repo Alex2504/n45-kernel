@@ -136,6 +136,9 @@
 			interrupts = <19>;
 			phys = <&usbphy>;
 			phy-names = "usb2-phy";
+			/* No S5L8900 clock driver yet: the gate stays as U-Boot left it. */
+			clocks = <&nclk>;
+			clock-names = "otg";
 			g-rx-fifo-size = <280>;
 			g-np-tx-fifo-size = <32>;
 			g-tx-fifo-size = <128 16 16 16 16 16 16 16>;
