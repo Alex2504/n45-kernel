@@ -10,7 +10,7 @@ CONFIG_ARCH_S5L87XX=y
 # CONFIG_ARCH_MULTI_V7 is not set
 CONFIG_CPU_S5L8900=y
 # CONFIG_CACHE_L2X0 is not set
-CONFIG_CMDLINE="earlyprintk"
+CONFIG_CMDLINE="earlyprintk boot_delay=100"
 CONFIG_CMDLINE_EXTEND=y
 CONFIG_PRINTK_TIME=y
 CONFIG_LOG_BUF_SHIFT=15
@@ -37,6 +37,8 @@ CONFIG_MAGIC_SYSRQ=y
 CONFIG_DEBUG_LL=y
 CONFIG_DEBUG_N45_FB=y
 CONFIG_EARLY_PRINTK=y
+# Pause after each boot message so the screen output can be read
+CONFIG_BOOT_PRINTK_DELAY=y
 # Display handed over by U-Boot (simple-framebuffer node filled in by U-Boot)
 CONFIG_FB=y
 CONFIG_FB_SIMPLE=y

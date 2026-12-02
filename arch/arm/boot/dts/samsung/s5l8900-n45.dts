@@ -15,6 +15,14 @@
  */
 /dts-v1/;
 
+/*
+ * The framebuffer iBoot leaves scanning out and U-Boot adopts (CLCD window 2,
+ * 320x480x4 at 0x0fd00000). It is ordinary SDRAM, so keep the kernel from
+ * allocating it. /memreserve/ (not a no-map reserved-memory node) keeps it in
+ * the linear mapping, which the DEBUG_N45_FB early console relies on.
+ */
+/memreserve/ 0x0fd00000 0x00096000;
+
 / {
 	#address-cells = <1>;
 	#size-cells = <1>;
