@@ -110,4 +110,4 @@ config PHY_S5L8720_USB2
 	depends on HAS_IOMEM
 	depends on OF
 	select GENERIC_PHY
-	bool "S5L8720 USB2 PHY driver"
+	bool "S5L8720 / S5L8900 USB2 PHY driver"

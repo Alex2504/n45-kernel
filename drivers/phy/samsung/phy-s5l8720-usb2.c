@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Samsung/Apple S5L8720 USB 2.0 OTG PHY driver
+ *
+ * Also drives the S5L8900 (iPod touch 1G) PHY, which has the same power,
+ * clock and reset registers but its own sequence (openiBoot plat-s5l8900
+ * usbphy.c): 48 MHz reference (OPHYCLK CLKSEL 0), no tuning registers.
+ * The USB power domain and clock gates are left on by the boot loader.
  */
 #include <linux/bitfield.h>
 #include <linux/bits.h>
@@ -26,6 +31,7 @@
 
 struct s5l8720_usbphy {
 	struct device *dev;
+	bool s5l8900;
 	struct phy *phy;
 	struct clk *clk;
 	struct mutex lock;
@@ -67,7 +73,28 @@ static int s5l8720_usbphy_phy_power_on(struct phy *phy)
 	int i, ret = 0;
 
 	mutex_lock(&usbphy->lock);
-	if (!usbphy->powered) {
+	if (!usbphy->powered && usbphy->s5l8900) {
+		ret = clk_prepare_enable(usbphy->clk);
+		if (ret) {
+			mutex_unlock(&usbphy->lock);
+			return ret;
+		}
+		/*
+		 * Power on, 48 MHz reference, reset pulse. RSTCON is written
+		 * whole so the link reset bits (1, 2) are released too: a boot
+		 * loader may leave them set, and the DWC2 core then never
+		 * reports AHB idle.
+		 */
+		writel_relaxed(0, usbphy->base + S5L8720_OTGPHY_PWR);
+		usleep_range(10, 20);
+		writel_relaxed(readl_relaxed(usbphy->base + S5L8720_OTGPHY_CON) & ~3,
+			       usbphy->base + S5L8720_OTGPHY_CON);
+		writel_relaxed(1, usbphy->base + S5L8720_OTGPHY_RSTCON);
+		udelay(20);
+		writel_relaxed(0, usbphy->base + S5L8720_OTGPHY_RSTCON);
+		usleep_range(10000, 11000);
+		usbphy->powered = true;
+	} else if (!usbphy->powered) {
 		ret = clk_prepare_enable(usbphy->clk);
 		if (ret) {
 			mutex_unlock(&usbphy->lock);
@@ -95,7 +122,17 @@ static int s5l8720_usbphy_phy_power_off(struct phy *phy)
 	struct s5l8720_usbphy *usbphy = phy_get_drvdata(phy);
 
 	mutex_lock(&usbphy->lock);
-	if (usbphy->powered) {
+	if (usbphy->powered && usbphy->s5l8900) {
+		/*
+		 * Power the PHY down and hold only the PHY in reset: the DWC2
+		 * driver may still touch the core, which hangs with the link
+		 * in reset.
+		 */
+		writel_relaxed(0x1f, usbphy->base + S5L8720_OTGPHY_PWR);
+		writel_relaxed(1, usbphy->base + S5L8720_OTGPHY_RSTCON);
+		clk_disable_unprepare(usbphy->clk);
+		usbphy->powered = false;
+	} else if (usbphy->powered) {
 		writel_relaxed(0xff, usbphy->base + S5L8720_OTGPHY_PWR);
 		usleep_range(10, 20);
 		writel_relaxed(0xff, usbphy->base + S5L8720_OTGPHY_RSTCON);
@@ -166,6 +203,7 @@ static int s5l8720_usbphy_probe(struct platform_device *pdev)
 	if (!usbphy)
 		return -ENOMEM;
 	usbphy->dev = dev;
+	usbphy->s5l8900 = of_device_is_compatible(dev->of_node, "apple,s5l8900-otgphy");
 	mutex_init(&usbphy->lock);
 	dev_set_drvdata(dev, usbphy);
 
@@ -223,6 +261,7 @@ static void s5l8720_usbphy_remove(struct platform_device *pdev)
 
 static const struct of_device_id s5l8720_usbphy_of_match[] = {
 	{ .compatible = "apple,s5l8720-otgphy", },
+	{ .compatible = "apple,s5l8900-otgphy", },
 	{ },
 };
 MODULE_DEVICE_TABLE(of, s5l8720_usbphy_of_match);

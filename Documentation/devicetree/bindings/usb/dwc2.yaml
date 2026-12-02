@@ -69,7 +69,9 @@ properties:
       - const: apm,apm82181-dwc-otg
       - const: apple,s5l87xx-usb
       - items:
-          - const: apple,s5l8720-usb
+          - enum:
+              - apple,s5l8720-usb
+              - apple,s5l8900-usb
           - const: apple,s5l87xx-usb
       - const: snps,dwc2
       - const: sophgo,cv1800b-usb

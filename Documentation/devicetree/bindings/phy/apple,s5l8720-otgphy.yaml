@@ -17,7 +17,9 @@ description:
 
 properties:
   compatible:
-    const: apple,s5l8720-otgphy
+    enum:
+      - apple,s5l8720-otgphy
+      - apple,s5l8900-otgphy
 
   reg:
     maxItems: 1

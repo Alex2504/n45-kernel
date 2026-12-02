@@ -117,6 +117,32 @@
 		};
 
 		/*
+		 * USB 2.0 OTG: DWC2 core and PHY at the same addresses and IRQ
+		 * as on the S5L8720. The USB power domain (0x200 at 0x39a00000)
+		 * and clock gates (OTG 0x02, PHY 0x23, EDRAM 0x1b) are left on
+		 * by U-Boot. FIFOs as on N72 (usable FIFO RAM there ends at word
+		 * 704; not measured on N45 yet).
+		 */
+		usbphy: usbphy@3c400000 {
+			compatible = "apple,s5l8900-otgphy";
+			reg = <0x3c400000 0x100>;
+			#phy-cells = <0>;
+		};
+
+		usbotg_hs: usb@38400000 {
+			compatible = "apple,s5l8900-usb", "apple,s5l87xx-usb";
+			reg = <0x38400000 0x40000>;
+			interrupt-parent = <&vic0>;
+			interrupts = <19>;
+			phys = <&usbphy>;
+			phy-names = "usb2-phy";
+			g-rx-fifo-size = <280>;
+			g-np-tx-fifo-size = <32>;
+			g-tx-fifo-size = <128 16 16 16 16 16 16 16>;
+			dr_mode = "peripheral";
+		};
+
+		/*
 		 * Dock connector UART. Same address and interrupt as UART0 on
 		 * the S5L8720. The bootloader already muxes its pins, so there
 		 * is no pinctrl yet. Disabled while there is no serial cable:
