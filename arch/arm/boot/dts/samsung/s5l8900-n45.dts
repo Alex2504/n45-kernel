@@ -44,7 +44,6 @@
 			height = <480>;
 			stride = <1280>;
 			format = "x8r8g8b8";
-			memory-region = <&fb_mem>;
 			status = "disabled";
 		};
 	};
@@ -71,28 +70,17 @@
 		};
 	};
 
-	/* 128 MiB of SDRAM (qemu-ios RAM_MEM_BASE). */
+	/*
+	 * 128 MiB of SDRAM at 0x08000000 (qemu-ios RAM_MEM_BASE), but Linux
+	 * only gets the part below the framebuffer that iBoot leaves scanning
+	 * out at 0x0fd00000 (CLCD window 2, 320x480x4). Keeping the
+	 * framebuffer out of System RAM lets simplefb ioremap it (ARM refuses
+	 * to ioremap mapped RAM) without a no-map hole near the top of lowmem.
+	 * The 2.4 MiB above it are left unused for now.
+	 */
 	memory@8000000 {
 		device_type = "memory";
-		reg = <0x08000000 0x08000000>;
-	};
-
-	reserved-memory {
-		#address-cells = <1>;
-		#size-cells = <1>;
-		ranges;
-
-		/*
-		 * The framebuffer iBoot leaves scanning out and U-Boot adopts
-		 * (CLCD window 2, 320x480x4). It is ordinary SDRAM: keep the
-		 * kernel from allocating it, and keep it out of the linear
-		 * mapping (no-map) so simplefb can map it write-combined;
-		 * ARMv6 forbids mapping RAM twice with different attributes.
-		 */
-		fb_mem: framebuffer@fd00000 {
-			reg = <0x0fd00000 0x00096000>;
-			no-map;
-		};
+		reg = <0x08000000 0x07d00000>;
 	};
 
 	soc {

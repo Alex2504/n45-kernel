@@ -15,7 +15,7 @@
  *  - MMU on, before paging_init: head.S maps a 1 MiB section at
  *    CONFIG_DEBUG_UART_VIRT (0xf7d00000) to it.
  *  - After paging_init: debug_ll_io_init() maps the same 1 MiB there as
- *    device memory. The framebuffer is a no-map reserved-memory region,
+ *    device memory. The framebuffer lies above the RAM given to Linux,
  *    so it is not also in the cacheable linear mapping. Lines written are
  *    still cleaned out of the data cache (harmless when uncached; needed
  *    in the decompressor, which maps RAM cacheable).
