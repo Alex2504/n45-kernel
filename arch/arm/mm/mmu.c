@@ -1058,20 +1058,15 @@ void __init debug_ll_io_init(void)
 {
 	struct map_desc map;
 
-	/*
-	 * The N45 screen console lives in RAM whose linear mapping (set up
-	 * just before this) is its virtual address: there is no I/O window
-	 * to map, and mapping a page over the lowmem section would BUG().
-	 */
-	if (IS_ENABLED(CONFIG_DEBUG_N45_FB))
-		return;
-
 	debug_ll_addr(&map.pfn, &map.virtual);
 	if (!map.pfn || !map.virtual)
 		return;
 	map.pfn = __phys_to_pfn(map.pfn);
 	map.virtual &= PAGE_MASK;
 	map.length = PAGE_SIZE;
+	/* The N45 screen console is a whole framebuffer, not one register page. */
+	if (IS_ENABLED(CONFIG_DEBUG_N45_FB))
+		map.length = SZ_1M;
 	map.type = MT_DEVICE;
 	iotable_init(&map, 1);
 }

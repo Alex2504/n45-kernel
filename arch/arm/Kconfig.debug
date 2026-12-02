@@ -1694,7 +1694,7 @@ config DEBUG_UART_PHYS
 
 config DEBUG_UART_VIRT
 	hex "Virtual base address of debug UART"
-	default 0xc7d00000 if DEBUG_N45_FB
+	default 0xf7d00000 if DEBUG_N45_FB
 	default 0xc881f000 if DEBUG_RV1108_UART2
 	default 0xc8821000 if DEBUG_RV1108_UART1
 	default 0xc8912000 if DEBUG_RV1108_UART0
