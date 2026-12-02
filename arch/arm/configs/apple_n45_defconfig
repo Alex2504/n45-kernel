@@ -10,7 +10,8 @@ CONFIG_ARCH_S5L87XX=y
 # CONFIG_ARCH_MULTI_V7 is not set
 CONFIG_CPU_S5L8900=y
 # CONFIG_CACHE_L2X0 is not set
-CONFIG_CMDLINE="console=tty0 fbcon=font:VGA8x8"
+CONFIG_CMDLINE="earlyprintk"
+CONFIG_CMDLINE_EXTEND=y
 CONFIG_PRINTK_TIME=y
 CONFIG_LOG_BUF_SHIFT=15
 CONFIG_S5L8720_TIMER=y
@@ -32,6 +33,10 @@ CONFIG_TMPFS=y
 CONFIG_PROC_FS=y
 CONFIG_SYSFS=y
 CONFIG_MAGIC_SYSRQ=y
+# Early boot messages drawn on the screen (no serial cable): earlyprintk
+CONFIG_DEBUG_LL=y
+CONFIG_DEBUG_N45_FB=y
+CONFIG_EARLY_PRINTK=y
 # Display handed over by U-Boot (simple-framebuffer node filled in by U-Boot)
 CONFIG_FB=y
 CONFIG_FB_SIMPLE=y

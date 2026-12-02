@@ -35,15 +35,15 @@
 		 * Filled in and enabled by U-Boot (ft_board_setup ->
 		 * fdt_simplefb_enable_and_mem_rsv) with the CLCD window it
 		 * adopted from iBoot (window 2 in recovery mode). The values
-		 * here are placeholders.
+		 * here are what U-Boot measured on a real N45.
 		 */
-		framebuffer0: framebuffer@fe00000 {
+		framebuffer0: framebuffer@fd00000 {
 			compatible = "simple-framebuffer";
-			reg = <0x0fe00000 0x4b000>;
+			reg = <0x0fd00000 0x96000>;
 			width = <320>;
 			height = <480>;
-			stride = <640>;
-			format = "r5g6b5";
+			stride = <1280>;
+			format = "x8r8g8b8";
 			status = "disabled";
 		};
 	};
