@@ -12,6 +12,7 @@
 #include <linux/sched/task_stack.h>
 #include <linux/kernel.h>
 #include <linux/mm.h>
+#include <linux/slab.h>
 #include <linux/stddef.h>
 #include <linux/unistd.h>
 #include <linux/user.h>
@@ -101,6 +102,14 @@ void arch_cpu_idle_exit(void)
 void __show_regs_alloc_free(struct pt_regs *regs)
 {
 	int i;
+
+	/*
+	 * mem_dump_obj() looks up struct pages and slab metadata. Before the
+	 * slab allocator is up (an oops early in start_kernel) that faults,
+	 * which oopses again inside the oops report, recursively.
+	 */
+	if (!slab_is_available())
+		return;
 
 	/* check for r0 - r12 only */
 	for (i = 0; i < 13; i++) {

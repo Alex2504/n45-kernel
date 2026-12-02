@@ -6,8 +6,9 @@
  * DEBUG_LL "UART" is the framebuffer that iBoot leaves scanning out and
  * U-Boot hands over: 320x480, 4 bytes per pixel (x8r8g8b8), 1280 bytes per
  * line, at CONFIG_DEBUG_UART_PHYS (0x0fd00000). Text is drawn with an 8x8
- * font in a 40x60 grid; each new line is cleared before use and the grid
- * wraps from the bottom row to the top.
+ * font in a 40x60 grid; each new line is cleared before use. When the
+ * screen is full it pauses for a few seconds (time to photograph it), then
+ * clears the screen and continues from the top.
  *
  * Addresses:
  *  - MMU off: the physical address.
@@ -25,6 +26,9 @@
 
 #define N45FB_SIZE	0x96000		/* 320 * 480 * 4 */
 #define N45FB_ROWBYTES	10240		/* 8 pixel lines of 1280 bytes */
+#ifndef N45FB_PAUSE
+#define N45FB_PAUSE	0x80000000	/* busy-loop count when the screen is full */
+#endif
 
 		.macro	addruart, rp, rv, tmp
 		ldr	\rp, =CONFIG_DEBUG_UART_PHYS
@@ -112,12 +116,30 @@ n45fb_putc:
 		cmp	r5, #40
 		blo	9f
 
-		/* New line: next row (wrapping), cleared. */
+		/* New line: next row, cleared. */
 5:		mov	r5, #0
 		add	r6, r6, #1
 		cmp	r6, #60
-		movhs	r6, #0
-		mov	r9, #N45FB_ROWBYTES
+		blo	6f
+
+		/*
+		 * Screen full: pause (a busy loop, several seconds on this
+		 * 412 MHz CPU), then clear the whole screen and go to the top.
+		 */
+		mov	r12, #N45FB_PAUSE
+7:		subs	r12, r12, #1
+		bne	7b
+		mov	r6, r1
+		add	r9, r1, #N45FB_SIZE
+		mov	r8, #0
+8:		str	r8, [r6], #4
+		cmp	r6, r9
+		blo	8b
+		mcr	p15, 0, r8, c7, c14, 0		@ clean+invalidate D-cache
+		mov	r6, #0
+		b	9f
+
+6:		mov	r9, #N45FB_ROWBYTES
 		mla	r9, r6, r9, r1
 		add	r10, r9, #N45FB_ROWBYTES
 		mov	r11, #0
