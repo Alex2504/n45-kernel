@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/power/supply/apple,n45-pmu.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Apple iPod touch 1G (N45) PMU (NXP PCF50633)
+
+maintainers:
+  - Alex2504 <Alex2504@users.noreply.github.com>
+
+description:
+  The NXP PCF50633 power management unit of the iPod touch (1st generation),
+  on I2C1 at 0x73. This binding covers the battery voltage (ADC) and USB
+  power presence. The N45's charger is switched by SoC GPIOs, not by this
+  chip.
+
+allOf:
+  - $ref: power-supply.yaml#
+
+properties:
+  compatible:
+    const: apple,n45-pmu
+
+  reg:
+    maxItems: 1
+
+required:
+  - compatible
+  - reg
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    i2c {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        pmic@73 {
+            compatible = "apple,n45-pmu";
+            reg = <0x73>;
+        };
+    };

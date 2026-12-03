@@ -59,6 +59,20 @@
 		clock-output-names = "nclk";
 	};
 
+	/*
+	 * Peripheral clock (PCLK) of the I2C controllers. No S5L8900 clock
+	 * driver yet, so this is a fixed upper bound: the bus clock is at most
+	 * 103 MHz (412 MHz CPU / 4) and PCLK = bus clock / 2^n, so declaring it
+	 * makes the I2C driver choose a bus speed at or below the one asked
+	 * for. Measure and correct later.
+	 */
+	pclk: peripheral_clock {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <103000000>;
+		clock-output-names = "pclk";
+	};
+
 	cpus {
 		#address-cells = <1>;
 		#size-cells = <0>;
@@ -151,6 +165,30 @@
 			g-np-tx-fifo-size = <448>;
 			g-tx-fifo-size = <64 64 64 64>;
 			dr_mode = "peripheral";
+		};
+
+		/*
+		 * I2C1: the PMU. Same controller, address and interrupt as I2C1
+		 * on the S5L8720; openiBoot drives it the same way (address byte
+		 * written before START). iBoot uses this bus, so its pins are
+		 * muxed and its clock gate (0x26) is on.
+		 */
+		i2c1: i2c@3c900000 {
+			compatible = "apple,s5l8900-i2c", "apple,s5l8720-i2c",
+				     "samsung,s5l8702-i2c";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			reg = <0x3c900000 0x100>;
+			interrupt-parent = <&vic0>;
+			interrupts = <22>;
+			clocks = <&pclk>;
+			clock-frequency = <100000>;
+
+			/* NXP PCF50633 */
+			pmu: pmic@73 {
+				compatible = "apple,n45-pmu";
+				reg = <0x73>;
+			};
 		};
 
 		/*
