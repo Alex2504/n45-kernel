@@ -126,9 +126,10 @@
 		 * 2080 entries in SPRAM"): every IN endpoint transmits through
 		 * the non-periodic TX FIFO, which must hold at least a 512-byte
 		 * high-speed bulk packet. Sizes as openiBoot uses on the 1G:
-		 * RX 0x1c0 and NP TX 0x1c0 words. Periodic (interrupt) IN
-		 * endpoints, such as the CDC notify endpoints, use one of the
-		 * core's 4 periodic TX FIFOs instead (GHWCFG4 NumDevPerioEps).
+		 * RX 0x1c0 and NP TX 0x1c0 words. Interrupt IN endpoints (CDC
+		 * notify) go through the NP TX FIFO as well: this core queues
+		 * them there whatever TxFNum says. Only isochronous IN would use
+		 * the 4 periodic TX FIFOs (GHWCFG4 NumDevPerioEps).
 		 */
 		usbphy: usbphy@3c400000 {
 			compatible = "apple,s5l8900-otgphy";

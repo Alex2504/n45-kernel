@@ -313,7 +313,8 @@ static void dwc2_hsotg_txfifo_flush(struct dwc2_hsotg *hsotg, unsigned int idx);
  * endpoints into the one non-periodic TX FIFO in the order it predicts the
  * host will ask for them (the IN token learning queue). It walks the
  * DIEPCTLn.NextEp pointers to make that prediction, so they must form a
- * ring of exactly the active non-periodic IN endpoints, EP0 included, and
+ * ring of exactly the active IN endpoints but isochronous ones, EP0 included
+ * (on the S5L8900 interrupt endpoints use this FIFO too), and
  * DCFG.EPMisCnt must hold how many there are. openiBoot programs the
  * S5L8900's core this way. Endpoints in @order come first (the order the
  * host last asked in), the others follow by number. Call it with the lock
@@ -344,6 +345,7 @@ static void dwc2_hsotg_set_nextep_ring(struct dwc2_hsotg *hsotg,
 		switch (ctl & DXEPCTL_EPTYPE_MASK) {
 		case DXEPCTL_EPTYPE_CONTROL:
 		case DXEPCTL_EPTYPE_BULK:
+		case DXEPCTL_EPTYPE_INTERRUPT:
 			member |= BIT(ep);
 			break;
 		}
@@ -413,7 +415,7 @@ static void dwc2_hsotg_handle_epmis(struct dwc2_hsotg *hsotg)
 
 	for (ep = 0; ep < hsotg->num_of_eps; ep++) {
 		hs_ep = hsotg->eps_in[ep];
-		if (!hs_ep || hs_ep->periodic)
+		if (!hs_ep || hs_ep->isochronous)
 			continue;
 		ctl = dwc2_readl(hsotg, DIEPCTL(ep));
 		if (!(ctl & DXEPCTL_EPENA))
@@ -4201,6 +4203,8 @@ static void dwc2_hsotg_ep_stop_xfr(struct dwc2_hsotg *hsotg,
 {
 	u32 epctrl_reg;
 	u32 epint_reg;
+	/* IN EP on the shared non-periodic FIFO (interrupt EPs too) */
+	bool np_fifo = !hsotg->dedicated_fifos && !hs_ep->isochronous;
 
 	epctrl_reg = hs_ep->dir_in ? DIEPCTL(hs_ep->index) :
 		DOEPCTL(hs_ep->index);
@@ -4211,7 +4215,7 @@ static void dwc2_hsotg_ep_stop_xfr(struct dwc2_hsotg *hsotg,
 		hs_ep->name);
 
 	if (hs_ep->dir_in) {
-		if (hsotg->dedicated_fifos || hs_ep->periodic) {
+		if (!np_fifo) {
 			dwc2_set_bit(hsotg, epctrl_reg, DXEPCTL_SNAK);
 			/* Wait for Nak effect */
 			if (dwc2_hsotg_wait_bit_set(hsotg, epint_reg,
@@ -4271,7 +4275,7 @@ static void dwc2_hsotg_ep_stop_xfr(struct dwc2_hsotg *hsotg,
 	if (hs_ep->dir_in) {
 		unsigned short fifo_index;
 
-		if (hsotg->dedicated_fifos || hs_ep->periodic)
+		if (!np_fifo)
 			fifo_index = hs_ep->fifo_index;
 		else
 			fifo_index = 0;
@@ -4280,7 +4284,7 @@ static void dwc2_hsotg_ep_stop_xfr(struct dwc2_hsotg *hsotg,
 		dwc2_flush_tx_fifo(hsotg, fifo_index);
 
 		/* Clear Global In NP NAK in Shared FIFO for non periodic ep */
-		if (!hsotg->dedicated_fifos && !hs_ep->periodic)
+		if (np_fifo)
 			dwc2_set_bit(hsotg, DCTL, DCTL_CGNPINNAK);
 
 	} else {
@@ -4454,12 +4458,12 @@ static int dwc2_hsotg_ep_enable(struct usb_ep *ep,
 	/*
 	 * if the hardware has dedicated fifos, we must give each IN EP
 	 * a unique tx-fifo even if it is non-periodic. With shared FIFOs,
-	 * periodic IN EPs must still name one of the periodic TX FIFOs in
-	 * TxFNum (0 means the non-periodic FIFO, which they must not use):
-	 * otherwise their data lands in the FIFO EP0 uses and the control
-	 * status stage of SET_CONFIGURATION never goes out.
+	 * isochronous IN EPs use a periodic TX FIFO. Interrupt IN EPs stay
+	 * on the non-periodic FIFO (TxFNum 0) and in the NextEp ring: the
+	 * S5L8900's core queues their data there whatever TxFNum says (and
+	 * its PktCnt then underflows), as openiBoot treats them too.
 	 */
-	if (dir_in && (hsotg->dedicated_fifos || hs_ep->periodic)) {
+	if (dir_in && (hsotg->dedicated_fifos || hs_ep->isochronous)) {
 		unsigned fifo_count = dwc2_hsotg_tx_fifo_count(hsotg);
 		u32 fifo_index = 0;
 		u32 fifo_size = UINT_MAX;
