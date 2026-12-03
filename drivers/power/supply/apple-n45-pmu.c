@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * PMU of the Apple iPod touch (1st generation), N45: an NXP PCF50633 on
- * I2C1 at 0x73. First, read-only support: battery voltage (ADC), USB power
- * presence and the chip's registers in debugfs (regmap). Charging stays as
- * the boot loader set it: on the N45 the charger is switched with SoC GPIOs
- * (openiBoot plat-s5l8900 pmu.c, pmu_charge_settings()), not by this chip.
+ * I2C1 at 0x73. Battery voltage (ADC), USB power presence, the real-time
+ * clock, power-off, and the chip's registers in debugfs (regmap). Charging
+ * stays as the boot loader set it: on the N45 the charger is switched with
+ * SoC GPIOs (openiBoot plat-s5l8900 pmu.c, pmu_charge_settings()), not by
+ * this chip.
  *
  * Register map: NXP PCF50633 data sheet and openiBoot (hardware/pmu.h).
  */
@@ -12,15 +13,25 @@
 #include <linux/delay.h>
 #include <linux/i2c.h>
 #include <linux/iopoll.h>
+#include <linux/bcd.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/of.h>
 #include <linux/power_supply.h>
+#include <linux/reboot.h>
 #include <linux/regmap.h>
+#include <linux/rtc.h>
 
 #define PCF50633_VERSION	0x00
 #define PCF50633_VARIANT	0x01
 #define PCF50633_INT1		0x02	/* INT1..INT5: cleared by reading */
 #define PCF50633_INT5		0x06
+#define PCF50633_OOCSHDWN	0x0c
+#define PCF50633_OOCSHDWN_GOSTBY BIT(0)	/* go to standby: power off */
+#define PCF50633_OOCSHDWN_TOTRST BIT(1)	/* with a total reset of the chip's state machine */
+#define PCF50633_OOCWAKE	0x0d	/* what wakes the chip from standby */
+#define PCF50633_OOCWAKE_ONKEY	BIT(0)
+#define PCF50633_OOCTIM2	0x0f
 #define PCF50633_MBCS1		0x4b
 #define PCF50633_MBCS1_USBPRES	BIT(0)	/* openiBoot: USBOK */
 #define PCF50633_MBCS1_ADAPTPRES BIT(2)
@@ -33,6 +44,11 @@
 #define PCF50633_ADCS1		0x55	/* result bits 9:2 */
 #define PCF50633_ADCS3		0x57	/* bits 1:0 = result bits 1:0 */
 #define PCF50633_ADCS3_RDY	BIT(7)
+#define PCF50633_RTCSC		0x59	/* RTCSC..RTCYR: the date clock, BCD */
+#define PCF50633_RTC_LEN	7
+/* General-purpose memory, kept while the battery lasts (0x67..0x76) */
+#define PCF50633_GPMEM_RTC_OFF	0x6b	/* 4 bytes: xnu's RTC offset */
+#define PCF50633_GPMEM_IBOOT	0x76	/* iBoot's state byte */
 #define PCF50633_MAX_REG	0x7f
 
 #define PCF50633_ADC_BATSNS_DIV	0	/* battery voltage, divided */
@@ -42,6 +58,7 @@ struct n45_pmu {
 	struct regmap *regmap;
 	struct mutex adc_lock;
 	struct power_supply *bat, *usb;
+	struct i2c_client *client;
 };
 
 static bool n45_pmu_precious(struct device *dev, unsigned int reg)
@@ -160,18 +177,123 @@ static const struct power_supply_desc n45_pmu_usb_desc = {
 	.get_property = n45_pmu_usb_get,
 };
 
+/*
+ * The real-time clock, as xnu keeps it (openiBoot pmu.c, pmu_get_epoch()):
+ * the chip's date clock (BCD, years 2000 to 2099) runs on untouched, and
+ * the time is the date clock plus a signed offset in seconds, kept in
+ * general-purpose memory at 0x6b (four bytes, little-endian). Setting the
+ * time writes the offset only, so the clock never has to be stopped and
+ * reloaded. Both keep running from the battery while the iPod is off; they
+ * start again from 2000-01-01 and 0 when the battery has run completely flat.
+ */
+static int n45_pmu_rtc_date(struct regmap *regmap, time64_t *t)
+{
+	struct rtc_time tm = { };
+	u8 a[PCF50633_RTC_LEN], b[PCF50633_RTC_LEN];
+	int i, ret;
+
+	/* the clock may tick between the bytes: read until two reads agree */
+	for (i = 0; i < 5; i++) {
+		ret = regmap_bulk_read(regmap, PCF50633_RTCSC, a, sizeof(a));
+		if (!ret)
+			ret = regmap_bulk_read(regmap, PCF50633_RTCSC, b, sizeof(b));
+		if (ret)
+			return ret;
+		if (!memcmp(a, b, sizeof(a)))
+			break;
+	}
+	if (i == 5)
+		return -EIO;
+
+	tm.tm_sec = bcd2bin(a[0] & 0x7f);
+	tm.tm_min = bcd2bin(a[1] & 0x7f);
+	tm.tm_hour = bcd2bin(a[2] & 0x3f);
+	/* a[3]: day of the week, not needed */
+	tm.tm_mday = bcd2bin(a[4] & 0x3f);
+	tm.tm_mon = bcd2bin(a[5] & 0x1f) - 1;
+	tm.tm_year = bcd2bin(a[6]) + 100;
+	if (rtc_valid_tm(&tm))
+		return -EINVAL;
+	*t = rtc_tm_to_time64(&tm);
+	return 0;
+}
+
+static int n45_pmu_rtc_read(struct device *dev, struct rtc_time *tm)
+{
+	struct n45_pmu *pmu = dev_get_drvdata(dev);
+	__le32 off;
+	time64_t t;
+	int ret;
+
+	ret = n45_pmu_rtc_date(pmu->regmap, &t);
+	if (!ret)
+		ret = regmap_bulk_read(pmu->regmap, PCF50633_GPMEM_RTC_OFF, &off, 4);
+	if (ret)
+		return ret;
+	rtc_time64_to_tm(t + (s32)le32_to_cpu(off), tm);
+	return 0;
+}
+
+static int n45_pmu_rtc_set(struct device *dev, struct rtc_time *tm)
+{
+	struct n45_pmu *pmu = dev_get_drvdata(dev);
+	time64_t t, diff;
+	__le32 off;
+	int ret;
+
+	ret = n45_pmu_rtc_date(pmu->regmap, &t);
+	if (ret)
+		return ret;
+	diff = rtc_tm_to_time64(tm) - t;
+	if (diff < S32_MIN || diff > S32_MAX)
+		return -ERANGE;
+	off = cpu_to_le32((u32)(s32)diff);
+	return regmap_bulk_write(pmu->regmap, PCF50633_GPMEM_RTC_OFF, &off, 4);
+}
+
+static const struct rtc_class_ops n45_pmu_rtc_ops = {
+	.read_time = n45_pmu_rtc_read,
+	.set_time = n45_pmu_rtc_set,
+};
+
+/*
+ * Power off as xnu does (openiBoot pmu.c, pmu_poweroff()): only the power
+ * button wakes the chip again, after being held 2 s; iBoot's state byte
+ * gets bit 7, then standby. Runs with interrupts off, so straight I2C
+ * transfers (the adapter has an atomic path) and no regmap lock.
+ */
+static int n45_pmu_power_off(struct sys_off_data *data)
+{
+	struct n45_pmu *pmu = data->cb_data;
+
+	i2c_smbus_write_byte_data(pmu->client, PCF50633_OOCWAKE,
+				  PCF50633_OOCWAKE_ONKEY);
+	i2c_smbus_write_byte_data(pmu->client, PCF50633_OOCTIM2, 0x07);
+	i2c_smbus_write_byte_data(pmu->client, PCF50633_GPMEM_IBOOT, 0x80);
+	i2c_smbus_write_byte_data(pmu->client, PCF50633_OOCSHDWN,
+				  PCF50633_OOCSHDWN_GOSTBY |
+				  PCF50633_OOCSHDWN_TOTRST);
+	mdelay(1000);
+
+	return NOTIFY_DONE;
+}
+
 static int n45_pmu_probe(struct i2c_client *client)
 {
 	struct power_supply_config cfg = {};
 	struct device *dev = &client->dev;
 	unsigned int version, variant, mbcs1;
+	struct rtc_device *rtc;
 	struct n45_pmu *pmu;
+	struct rtc_time tm;
 	int ret, mv;
 
 	pmu = devm_kzalloc(dev, sizeof(*pmu), GFP_KERNEL);
 	if (!pmu)
 		return -ENOMEM;
 	pmu->dev = dev;
+	pmu->client = client;
+	i2c_set_clientdata(client, pmu);
 	mutex_init(&pmu->adc_lock);
 
 	pmu->regmap = devm_regmap_init_i2c(client, &n45_pmu_regmap);
@@ -200,7 +322,30 @@ static int n45_pmu_probe(struct i2c_client *client)
 		return PTR_ERR(pmu->bat);
 	cfg.fwnode = NULL;
 	pmu->usb = devm_power_supply_register(dev, &n45_pmu_usb_desc, &cfg);
-	return PTR_ERR_OR_ZERO(pmu->usb);
+	if (IS_ERR(pmu->usb))
+		return PTR_ERR(pmu->usb);
+
+	if (of_device_is_system_power_controller(dev->of_node)) {
+		ret = devm_register_sys_off_handler(dev, SYS_OFF_MODE_POWER_OFF,
+						    SYS_OFF_PRIO_DEFAULT,
+						    n45_pmu_power_off, pmu);
+		if (ret)
+			return ret;
+	}
+
+	rtc = devm_rtc_allocate_device(dev);
+	if (IS_ERR(rtc))
+		return PTR_ERR(rtc);
+	rtc->ops = &n45_pmu_rtc_ops;
+	/* what a signed 32-bit offset reaches from the date clock's years */
+	rtc->range_min = 0;				/* set_time checks the offset */
+	rtc->range_max = 4102444799LL + S32_MAX;	/* 2099-12-31 plus 68 years */
+	ret = devm_rtc_register_device(rtc);
+	if (ret)
+		return ret;
+	if (!n45_pmu_rtc_read(dev, &tm))
+		dev_info(dev, "RTC %ptRr\n", &tm);
+	return 0;
 }
 
 static const struct of_device_id n45_pmu_of_match[] = {
@@ -218,5 +363,5 @@ static struct i2c_driver n45_pmu_driver = {
 };
 module_i2c_driver(n45_pmu_driver);
 
-MODULE_DESCRIPTION("Apple iPod touch 1G (N45) PMU: PCF50633 battery and USB power");
+MODULE_DESCRIPTION("Apple iPod touch 1G (N45) PMU: PCF50633 battery, USB power, RTC, power-off");
 MODULE_LICENSE("GPL");

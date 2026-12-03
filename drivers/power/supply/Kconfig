@@ -1203,14 +1203,16 @@ config MACSMC_POWER
 	  Say Y or M here if you have an Apple Silicon based Mac.
 
 config BATTERY_APPLE_N45_PMU
-	tristate "Apple iPod touch 1G (N45) PMU battery and USB power"
+	tristate "Apple iPod touch 1G (N45) PMU: battery, USB power, RTC, power-off"
 	depends on I2C
+	depends on RTC_CLASS
 	depends on ARCH_S5L87XX || COMPILE_TEST
 	select REGMAP_I2C
 	help
 	  Battery voltage and USB power presence from the NXP PCF50633 PMU
-	  of the iPod touch (1st generation), and its registers in debugfs.
-	  Charging is left as the boot loader set it.
+	  of the iPod touch (1st generation), its real-time clock, power-off,
+	  and its registers in debugfs. Charging is left as the boot loader
+	  set it.
 
 	  To compile this driver as a module, choose M here: the module
 	  will be called apple-n45-pmu.

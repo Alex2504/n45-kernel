@@ -203,10 +203,11 @@
 			clocks = <&pclk>;
 			clock-frequency = <100000>;
 
-			/* NXP PCF50633 */
+			/* NXP PCF50633: battery, USB power, RTC, power-off */
 			pmu: pmic@73 {
 				compatible = "apple,n45-pmu";
 				reg = <0x73>;
+				system-power-controller;
 			};
 		};
 

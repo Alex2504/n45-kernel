@@ -11,9 +11,9 @@ maintainers:
 
 description:
   The NXP PCF50633 power management unit of the iPod touch (1st generation),
-  on I2C1 at 0x73. This binding covers the battery voltage (ADC) and USB
-  power presence. The N45's charger is switched by SoC GPIOs, not by this
-  chip.
+  on I2C1 at 0x73. It provides the battery voltage (ADC), USB power presence, the
+  real-time clock and power-off. The N45's charger is switched by SoC GPIOs,
+  not by this chip.
 
 allOf:
   - $ref: power-supply.yaml#
@@ -24,6 +24,8 @@ properties:
 
   reg:
     maxItems: 1
+
+  system-power-controller: true
 
 required:
   - compatible
@@ -40,5 +42,6 @@ examples:
         pmic@73 {
             compatible = "apple,n45-pmu";
             reg = <0x73>;
+            system-power-controller;
         };
     };
