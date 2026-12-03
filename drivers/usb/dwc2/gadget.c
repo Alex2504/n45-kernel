@@ -3626,9 +3626,16 @@ void dwc2_hsotg_core_init_disconnected(struct dwc2_hsotg *hsotg,
 	       DXEPCTL_USBACTEP,
 	       DOEPCTL0);
 
-	/* enable, but don't activate EP0in */
-	dwc2_writel(hsotg, dwc2_hsotg_ep0_mps(hsotg->eps_out[0]->ep.maxpacket) |
-	       DXEPCTL_USBACTEP, DIEPCTL0);
+	/*
+	 * enable, but don't activate EP0in. With shared FIFOs and DMA, EP0in
+	 * also starts the IN token learning queue's ring of next-endpoint
+	 * pointers (see dwc2_hsotg_initep()).
+	 */
+	val = dwc2_hsotg_ep0_mps(hsotg->eps_out[0]->ep.maxpacket) |
+	      DXEPCTL_USBACTEP;
+	if (!hsotg->dedicated_fifos && using_dma(hsotg))
+		val |= DXEPCTL_NEXTEP(1 % hsotg->num_of_eps);
+	dwc2_writel(hsotg, val, DIEPCTL0);
 
 	/* clear global NAKs */
 	val = DCTL_CGOUTNAK | DCTL_CGNPINNAK;
@@ -4282,6 +4289,16 @@ static int dwc2_hsotg_ep_enable(struct usb_ep *ep,
 		epctrl |= DXEPCTL_TXFNUM(fifo_index);
 		hs_ep->fifo_index = fifo_index;
 		hs_ep->fifo_size = fifo_size;
+	}
+
+	/*
+	 * Shared FIFOs with DMA: keep this endpoint's next-endpoint pointer
+	 * in the ring of implemented endpoints (see dwc2_hsotg_initep()),
+	 * in case a core reset cleared it since.
+	 */
+	if (dir_in && !hsotg->dedicated_fifos && using_dma(hsotg)) {
+		epctrl &= ~DXEPCTL_NEXTEP_MASK;
+		epctrl |= DXEPCTL_NEXTEP((index + 1) % hsotg->num_of_eps);
 	}
 
 	/* for non control endpoints, set PID to D0 */
@@ -4961,11 +4978,15 @@ static void dwc2_hsotg_initep(struct dwc2_hsotg *hsotg,
 
 	/*
 	 * if we're using dma, we need to set the next-endpoint pointer
-	 * to be something valid.
+	 * to be something valid. With shared FIFOs the core's IN token
+	 * learning queue follows these pointers, so the ring must only
+	 * contain endpoints the core implements: on a 9-endpoint core
+	 * (Apple S5L8900) a ring over 15 leads it to endpoints 9-14 and
+	 * bulk IN never runs.
 	 */
 
 	if (using_dma(hsotg)) {
-		u32 next = DXEPCTL_NEXTEP((epnum + 1) % 15);
+		u32 next = DXEPCTL_NEXTEP((epnum + 1) % hsotg->num_of_eps);
 
 		if (dir_in)
 			dwc2_writel(hsotg, next, DIEPCTL(epnum));
