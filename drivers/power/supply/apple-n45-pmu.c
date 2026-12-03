@@ -344,7 +344,7 @@ static int n45_pmu_probe(struct i2c_client *client)
 	if (ret)
 		return ret;
 	if (!n45_pmu_rtc_read(dev, &tm))
-		dev_info(dev, "RTC %ptRr\n", &tm);
+		dev_info(dev, "RTC %ptR\n", &tm);
 	return 0;
 }
 
