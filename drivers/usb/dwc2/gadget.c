@@ -302,6 +302,56 @@ int dwc2_hsotg_tx_fifo_average_depth(struct dwc2_hsotg *hsotg)
 }
 
 /**
+ * dwc2_hsotg_update_nextep_ring - rebuild the shared-FIFO IN EP ring
+ * @hsotg: The device instance.
+ *
+ * With shared TX FIFOs and DMA, the core fetches data for non-periodic IN
+ * endpoints into the one non-periodic TX FIFO in the order it predicts the
+ * host will ask for them (the IN token learning queue). It walks the
+ * DIEPCTLn.NextEp pointers to make that prediction, so they must form a
+ * ring of exactly the active non-periodic IN endpoints, EP0 included, and
+ * DCFG.EPMisCnt must hold how many there are. openiBoot programs the
+ * S5L8900's core this way. Call it whenever an IN endpoint is activated
+ * or deactivated, with the lock held.
+ */
+static void dwc2_hsotg_update_nextep_ring(struct dwc2_hsotg *hsotg)
+{
+	unsigned int ring[MAX_EPS_CHANNELS];
+	unsigned int count = 0, i;
+	u32 ctl;
+
+	if (hsotg->dedicated_fifos || !using_dma(hsotg))
+		return;
+
+	for (i = 0; i < hsotg->num_of_eps; i++) {
+		ctl = dwc2_readl(hsotg, DIEPCTL(i));
+		if (i && !(ctl & DXEPCTL_USBACTEP))
+			continue;
+		switch (ctl & DXEPCTL_EPTYPE_MASK) {
+		case DXEPCTL_EPTYPE_CONTROL:
+		case DXEPCTL_EPTYPE_BULK:
+			ring[count++] = i;
+			break;
+		}
+	}
+
+	for (i = 0; i < count; i++) {
+		ctl = dwc2_readl(hsotg, DIEPCTL(ring[i]));
+		/* never write back EPEna/EPDis/CNAK/SNAK/SetD0PID/SetD1PID */
+		ctl &= ~(DXEPCTL_EPENA | DXEPCTL_EPDIS | DXEPCTL_CNAK |
+			 DXEPCTL_SNAK | DXEPCTL_SETD0PID | DXEPCTL_SETD1PID);
+		ctl &= ~DXEPCTL_NEXTEP_MASK;
+		ctl |= DXEPCTL_NEXTEP(ring[(i + 1) % count]);
+		dwc2_writel(hsotg, ctl, DIEPCTL(ring[i]));
+	}
+
+	ctl = dwc2_readl(hsotg, DCFG);
+	ctl &= ~DCFG_EPMISCNT_MASK;
+	ctl |= DCFG_EPMISCNT(count);
+	dwc2_writel(hsotg, ctl, DCFG);
+}
+
+/**
  * dwc2_hsotg_init_fifo - initialise non-periodic FIFOs
  * @hsotg: The device instance.
  */
@@ -3626,16 +3676,11 @@ void dwc2_hsotg_core_init_disconnected(struct dwc2_hsotg *hsotg,
 	       DXEPCTL_USBACTEP,
 	       DOEPCTL0);
 
-	/*
-	 * enable, but don't activate EP0in. With shared FIFOs and DMA, EP0in
-	 * also starts the IN token learning queue's ring of next-endpoint
-	 * pointers (see dwc2_hsotg_initep()).
-	 */
-	val = dwc2_hsotg_ep0_mps(hsotg->eps_out[0]->ep.maxpacket) |
-	      DXEPCTL_USBACTEP;
-	if (!hsotg->dedicated_fifos && using_dma(hsotg))
-		val |= DXEPCTL_NEXTEP(1 % hsotg->num_of_eps);
-	dwc2_writel(hsotg, val, DIEPCTL0);
+	/* enable, but don't activate EP0in */
+	dwc2_writel(hsotg, dwc2_hsotg_ep0_mps(hsotg->eps_out[0]->ep.maxpacket) |
+	       DXEPCTL_USBACTEP, DIEPCTL0);
+	/* the other IN EPs were deactivated: EP0 alone in the ring */
+	dwc2_hsotg_update_nextep_ring(hsotg);
 
 	/* clear global NAKs */
 	val = DCTL_CGOUTNAK | DCTL_CGNPINNAK;
@@ -4257,9 +4302,13 @@ static int dwc2_hsotg_ep_enable(struct usb_ep *ep,
 
 	/*
 	 * if the hardware has dedicated fifos, we must give each IN EP
-	 * a unique tx-fifo even if it is non-periodic.
+	 * a unique tx-fifo even if it is non-periodic. With shared FIFOs,
+	 * periodic IN EPs must still name one of the periodic TX FIFOs in
+	 * TxFNum (0 means the non-periodic FIFO, which they must not use):
+	 * otherwise their data lands in the FIFO EP0 uses and the control
+	 * status stage of SET_CONFIGURATION never goes out.
 	 */
-	if (dir_in && hsotg->dedicated_fifos) {
+	if (dir_in && (hsotg->dedicated_fifos || hs_ep->periodic)) {
 		unsigned fifo_count = dwc2_hsotg_tx_fifo_count(hsotg);
 		u32 fifo_index = 0;
 		u32 fifo_size = UINT_MAX;
@@ -4291,16 +4340,6 @@ static int dwc2_hsotg_ep_enable(struct usb_ep *ep,
 		hs_ep->fifo_size = fifo_size;
 	}
 
-	/*
-	 * Shared FIFOs with DMA: keep this endpoint's next-endpoint pointer
-	 * in the ring of implemented endpoints (see dwc2_hsotg_initep()),
-	 * in case a core reset cleared it since.
-	 */
-	if (dir_in && !hsotg->dedicated_fifos && using_dma(hsotg)) {
-		epctrl &= ~DXEPCTL_NEXTEP_MASK;
-		epctrl |= DXEPCTL_NEXTEP((index + 1) % hsotg->num_of_eps);
-	}
-
 	/* for non control endpoints, set PID to D0 */
 	if (index && !hs_ep->isochronous)
 		epctrl |= DXEPCTL_SETD0PID;
@@ -4330,6 +4369,8 @@ static int dwc2_hsotg_ep_enable(struct usb_ep *ep,
 		__func__, epctrl);
 
 	dwc2_writel(hsotg, epctrl, epctrl_reg);
+	if (dir_in)
+		dwc2_hsotg_update_nextep_ring(hsotg);
 	dev_dbg(hsotg->dev, "%s: read DxEPCTL=0x%08x\n",
 		__func__, dwc2_readl(hsotg, epctrl_reg));
 
@@ -4388,6 +4429,8 @@ static int dwc2_hsotg_ep_disable(struct usb_ep *ep)
 
 	dev_dbg(hsotg->dev, "%s: DxEPCTL=0x%08x\n", __func__, ctrl);
 	dwc2_writel(hsotg, ctrl, epctrl_reg);
+	if (dir_in)
+		dwc2_hsotg_update_nextep_ring(hsotg);
 
 	/* disable endpoint interrupts */
 	dwc2_hsotg_ctrl_epint(hsotg, hs_ep->index, hs_ep->dir_in, 0);
