@@ -33,6 +33,7 @@ CONFIG_TMPFS=y
 CONFIG_PROC_FS=y
 CONFIG_SYSFS=y
 CONFIG_MAGIC_SYSRQ=y
+CONFIG_DEBUG_FS=y
 # Early boot messages drawn on the screen (no serial cable): earlyprintk
 CONFIG_DEBUG_LL=y
 CONFIG_DEBUG_N45_FB=y

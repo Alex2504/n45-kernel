@@ -375,6 +375,13 @@ const struct of_device_id dwc2_of_match_table[] = {
 	  .data = dwc2_set_s3c6400_params },
 	{ .compatible = "apple,s5l8720-usb",
 	  .data = dwc2_set_s5l8720_params },
+	/*
+	 * iPod touch 1G (S5L8900): with PIO the gadget enumerated but no
+	 * bulk OUT data was ever accepted. openiBoot ran this core with
+	 * buffer DMA and INCR8 bursts, as the S5L8720 settings do.
+	 */
+	{ .compatible = "apple,s5l8900-usb",
+	  .data = dwc2_set_s5l8720_params },
 	{ .compatible = "apple,s5l87xx-usb",
 	  .data = dwc2_set_s5l8702_params },
 	{ .compatible = "amlogic,meson8-usb",
