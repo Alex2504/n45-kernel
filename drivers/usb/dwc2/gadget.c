@@ -331,6 +331,13 @@ static void dwc2_hsotg_set_nextep_ring(struct dwc2_hsotg *hsotg,
 		return;
 
 	for (ep = 0; ep < hsotg->num_of_eps; ep++) {
+		/*
+		 * Only endpoints the core implements as IN: on the S5L8900,
+		 * DIEPCTLn of an OUT-only endpoint reads back as some other
+		 * endpoint's OUT control register, which looks active.
+		 */
+		if (!hsotg->eps_in[ep])
+			continue;
 		ctl = dwc2_readl(hsotg, DIEPCTL(ep));
 		if (ep && !(ctl & DXEPCTL_USBACTEP))
 			continue;
