@@ -10,16 +10,22 @@ maintainers:
   - Kailash <kailash.sudhakar@gmail.com>
 
 description:
-  The watchdog registers of the S5L8720 and S5L8723. A syscon-reboot child
+  The watchdog registers of the S5L8900, S5L8720 and S5L8723. A syscon-reboot child
   resets the SoC by writing the control register; on the S5L8720 a watchdog
   child runs the timer itself.
 
 properties:
   compatible:
-    items:
-      - const: apple,s5l8723-syscon
-      - const: syscon
-      - const: simple-mfd
+    oneOf:
+      - items:
+          - const: apple,s5l8723-syscon
+          - const: syscon
+          - const: simple-mfd
+      - items:
+          - const: apple,s5l8900-syscon
+          - const: apple,s5l8723-syscon
+          - const: syscon
+          - const: simple-mfd
 
   reg:
     maxItems: 1

@@ -168,6 +168,25 @@
 		};
 
 		/*
+		 * Watchdog. Writing 0x100000 (enable, no divider) to its control
+		 * register resets the SoC at once, as openiBoot's Reboot() does;
+		 * LLB and iBoot then start again (and stay in recovery mode when
+		 * iBoot's auto-boot is false). The watchdog timer itself is not
+		 * used yet: U-Boot leaves it disabled.
+		 */
+		syscon@3e300000 {
+			compatible = "apple,s5l8900-syscon", "apple,s5l8723-syscon",
+				     "syscon", "simple-mfd";
+			reg = <0x3e300000 0x8>;
+
+			syscon-reboot {
+				compatible = "syscon-reboot";
+				offset = <0x0>;
+				value = <0x100000>;
+			};
+		};
+
+		/*
 		 * I2C1: the PMU. Same controller, address and interrupt as I2C1
 		 * on the S5L8720; openiBoot drives it the same way (address byte
 		 * written before START). iBoot uses this bus, so its pins are
