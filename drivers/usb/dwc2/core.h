@@ -131,6 +131,10 @@ struct dwc2_hsotg_ep {
 	unsigned long           total_data;
 	unsigned int            size_loaded;
 	unsigned int            last_load;
+	/* IN transfer as programmed, to restart it after an EP mismatch */
+	u32                     in_prog_size;
+	u32                     in_prog_pkts;
+	u32                     in_prog_dma;
 	unsigned int            fifo_load;
 	unsigned short          fifo_size;
 	unsigned short		fifo_index;

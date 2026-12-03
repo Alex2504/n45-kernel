@@ -301,9 +301,13 @@ int dwc2_hsotg_tx_fifo_average_depth(struct dwc2_hsotg *hsotg)
 		return tx_fifo_depth / tx_fifo_count;
 }
 
+static void dwc2_hsotg_txfifo_flush(struct dwc2_hsotg *hsotg, unsigned int idx);
+
 /**
- * dwc2_hsotg_update_nextep_ring - rebuild the shared-FIFO IN EP ring
+ * dwc2_hsotg_set_nextep_ring - program the shared-FIFO IN EP ring
  * @hsotg: The device instance.
+ * @order: endpoints to put first, in this order (may be NULL)
+ * @norder: number of entries in @order
  *
  * With shared TX FIFOs and DMA, the core fetches data for non-periodic IN
  * endpoints into the one non-periodic TX FIFO in the order it predicts the
@@ -311,29 +315,43 @@ int dwc2_hsotg_tx_fifo_average_depth(struct dwc2_hsotg *hsotg)
  * DIEPCTLn.NextEp pointers to make that prediction, so they must form a
  * ring of exactly the active non-periodic IN endpoints, EP0 included, and
  * DCFG.EPMisCnt must hold how many there are. openiBoot programs the
- * S5L8900's core this way. Call it whenever an IN endpoint is activated
- * or deactivated, with the lock held.
+ * S5L8900's core this way. Endpoints in @order come first (the order the
+ * host last asked in), the others follow by number. Call it with the lock
+ * held whenever an IN endpoint is activated or deactivated.
  */
-static void dwc2_hsotg_update_nextep_ring(struct dwc2_hsotg *hsotg)
+static void dwc2_hsotg_set_nextep_ring(struct dwc2_hsotg *hsotg,
+				       const unsigned int *order,
+				       unsigned int norder)
 {
 	unsigned int ring[MAX_EPS_CHANNELS];
-	unsigned int count = 0, i;
-	u32 ctl;
+	unsigned int count = 0, i, ep;
+	u32 member = 0, ctl;
 
 	if (hsotg->dedicated_fifos || !using_dma(hsotg))
 		return;
 
-	for (i = 0; i < hsotg->num_of_eps; i++) {
-		ctl = dwc2_readl(hsotg, DIEPCTL(i));
-		if (i && !(ctl & DXEPCTL_USBACTEP))
+	for (ep = 0; ep < hsotg->num_of_eps; ep++) {
+		ctl = dwc2_readl(hsotg, DIEPCTL(ep));
+		if (ep && !(ctl & DXEPCTL_USBACTEP))
 			continue;
 		switch (ctl & DXEPCTL_EPTYPE_MASK) {
 		case DXEPCTL_EPTYPE_CONTROL:
 		case DXEPCTL_EPTYPE_BULK:
-			ring[count++] = i;
+			member |= BIT(ep);
 			break;
 		}
 	}
+
+	for (i = 0; i < norder; i++) {
+		ep = order[i];
+		if (ep < hsotg->num_of_eps && (member & BIT(ep))) {
+			ring[count++] = ep;
+			member &= ~BIT(ep);
+		}
+	}
+	for (ep = 0; ep < hsotg->num_of_eps; ep++)
+		if (member & BIT(ep))
+			ring[count++] = ep;
 
 	for (i = 0; i < count; i++) {
 		ctl = dwc2_readl(hsotg, DIEPCTL(ring[i]));
@@ -349,6 +367,116 @@ static void dwc2_hsotg_update_nextep_ring(struct dwc2_hsotg *hsotg)
 	ctl &= ~DCFG_EPMISCNT_MASK;
 	ctl |= DCFG_EPMISCNT(count);
 	dwc2_writel(hsotg, ctl, DCFG);
+}
+
+static void dwc2_hsotg_update_nextep_ring(struct dwc2_hsotg *hsotg)
+{
+	dwc2_hsotg_set_nextep_ring(hsotg, NULL, 0);
+}
+
+/**
+ * dwc2_hsotg_handle_epmis - recover from an IN token mismatch
+ * @hsotg: The device instance.
+ *
+ * Shared TX FIFOs: the core loaded the non-periodic TX FIFO for the
+ * endpoint it predicted, but the host asked for another one, which now
+ * waits behind data nobody asks for (seen: an ECM notification queued
+ * ahead of EP0's status stage and of ECM bulk IN; every IN endpoint
+ * NAKs from then on). As openiBoot does: stop all non-periodic IN
+ * transfers under a global IN NAK, flush the FIFO, put the endpoints in
+ * the order the host asked for them (DTKNQR1-4) and restart each from
+ * its first packet not yet sent (DIEPTSIZ.PktCnt counts down as packets
+ * leave the FIFO for the host; XferSize as they are fetched into it, so
+ * it cannot be used).
+ */
+static void dwc2_hsotg_handle_epmis(struct dwc2_hsotg *hsotg)
+{
+	unsigned int order[MAX_EPS_CHANNELS], norder = 0;
+	u32 stopped = 0, seen = 0, tkn[4], wptr, ctl, tsiz;
+	struct dwc2_hsotg_ep *hs_ep;
+	unsigned int ep, i, ntkn, depth;
+
+	dwc2_writel(hsotg, GINTSTS_EPMIS, GINTSTS);
+	if (hsotg->dedicated_fifos || !using_dma(hsotg))
+		return;
+
+	dwc2_set_bit(hsotg, DCTL, DCTL_SGNPINNAK);
+	if (dwc2_hsotg_wait_bit_set(hsotg, GINTSTS, GINTSTS_GINNAKEFF, 1000))
+		dev_warn(hsotg->dev, "EPMis: no global IN NAK\n");
+
+	for (ep = 0; ep < hsotg->num_of_eps; ep++) {
+		hs_ep = hsotg->eps_in[ep];
+		if (!hs_ep || hs_ep->periodic)
+			continue;
+		ctl = dwc2_readl(hsotg, DIEPCTL(ep));
+		if (!(ctl & DXEPCTL_EPENA))
+			continue;
+		dwc2_set_bit(hsotg, DIEPCTL(ep), DXEPCTL_SNAK | DXEPCTL_EPDIS);
+		if (dwc2_hsotg_wait_bit_set(hsotg, DIEPINT(ep),
+					    DXEPINT_EPDISBLD, 1000))
+			dev_warn(hsotg->dev, "EPMis: ep%d in not disabled\n", ep);
+		dwc2_writel(hsotg, DXEPINT_EPDISBLD | DXEPINT_INEPNAKEFF |
+			    DXEPINT_INTKNEPMIS | DXEPINT_INTKNTXFEMP,
+			    DIEPINT(ep));
+		stopped |= BIT(ep);
+	}
+
+	dwc2_hsotg_txfifo_flush(hsotg, 0);
+
+	/* the order the host sent its IN tokens in, oldest first */
+	tkn[0] = dwc2_readl(hsotg, DTKNQR1);
+	tkn[1] = dwc2_readl(hsotg, DTKNQR2);
+	tkn[2] = dwc2_readl(hsotg, DTKNQR3);
+	tkn[3] = dwc2_readl(hsotg, DTKNQR4);
+	depth = (dwc2_readl(hsotg, GHWCFG2) >> GHWCFG2_DEV_TOKEN_Q_DEPTH_SHIFT) &
+		(GHWCFG2_DEV_TOKEN_Q_DEPTH_MASK >> GHWCFG2_DEV_TOKEN_Q_DEPTH_SHIFT);
+	wptr = tkn[0] & 0x1f;
+	ntkn = min_t(unsigned int, wptr, min(depth, 30U));
+	for (i = 0; i < ntkn; i++) {
+		if (i < 6)
+			ep = (tkn[0] >> (8 + i * 4)) & 0xf;
+		else if (i < 14)
+			ep = (tkn[1] >> ((i - 6) * 4)) & 0xf;
+		else if (i < 22)
+			ep = (tkn[2] >> ((i - 14) * 4)) & 0xf;
+		else
+			ep = (tkn[3] >> ((i - 22) * 4)) & 0xf;
+		if (seen & BIT(ep))
+			break;
+		seen |= BIT(ep);
+		order[norder++] = ep;
+	}
+
+	dwc2_hsotg_set_nextep_ring(hsotg, order, norder);
+
+	dwc2_set_bit(hsotg, DCTL, DCTL_CGNPINNAK);
+
+	dev_info_ratelimited(hsotg->dev,
+			     "EPMis: tokens %08x, restarting IN eps %#x\n",
+			     tkn[0], stopped);
+
+	/* restart in the host's order, then the rest */
+	for (i = 0; i < norder + hsotg->num_of_eps; i++) {
+		unsigned int sent, pkts, mps;
+
+		ep = i < norder ? order[i] : i - norder;
+		if (!(stopped & BIT(ep)))
+			continue;
+		stopped &= ~BIT(ep);
+		hs_ep = hsotg->eps_in[ep];
+		mps = hs_ep->ep.maxpacket;
+		tsiz = dwc2_readl(hsotg, DIEPTSIZ(ep));
+		pkts = DXEPTSIZ_PKTCNT_GET(tsiz);
+		if (!pkts || pkts > hs_ep->in_prog_pkts)
+			continue;	/* all sent: XferCompl follows */
+		sent = min((hs_ep->in_prog_pkts - pkts) * mps,
+			   hs_ep->in_prog_size);
+		dwc2_writel(hsotg, DXEPTSIZ_MC(1) | DXEPTSIZ_PKTCNT(pkts) |
+			    DXEPTSIZ_XFERSIZE(hs_ep->in_prog_size - sent),
+			    DIEPTSIZ(ep));
+		dwc2_writel(hsotg, hs_ep->in_prog_dma + sent, DIEPDMA(ep));
+		dwc2_set_bit(hsotg, DIEPCTL(ep), DXEPCTL_EPENA | DXEPCTL_CNAK);
+	}
 }
 
 /**
@@ -1255,6 +1383,11 @@ static void dwc2_hsotg_start_req(struct dwc2_hsotg *hsotg,
 
 			dev_dbg(hsotg->dev, "%s: %pad => 0x%08x\n",
 				__func__, &ureq->dma, dma_reg);
+		}
+		if (dir_in) {
+			hs_ep->in_prog_size = length;
+			hs_ep->in_prog_pkts = packets;
+			hs_ep->in_prog_dma = dwc2_readl(hsotg, dma_reg);
 		}
 	}
 
@@ -2169,6 +2302,11 @@ static void dwc2_hsotg_program_zlp(struct dwc2_hsotg *hsotg,
 		dwc2_writel(hsotg, DXEPTSIZ_MC(1) | DXEPTSIZ_PKTCNT(1) |
 			    DXEPTSIZ_XFERSIZE(0),
 			    epsiz_reg);
+		if (hs_ep->dir_in) {
+			hs_ep->in_prog_size = 0;
+			hs_ep->in_prog_pkts = 1;
+			hs_ep->in_prog_dma = dwc2_readl(hsotg, DIEPDMA(index));
+		}
 	}
 
 	ctrl = dwc2_readl(hsotg, epctl_reg);
@@ -3581,6 +3719,9 @@ void dwc2_hsotg_core_init_disconnected(struct dwc2_hsotg *hsotg,
 	if (!hsotg->params.external_id_pin_ctl)
 		intmsk |= GINTSTS_CONIDSTSCHNG;
 
+	if (!hsotg->dedicated_fifos && using_dma(hsotg))
+		intmsk |= GINTSTS_EPMIS;
+
 	dwc2_writel(hsotg, intmsk, GINTMSK);
 
 	if (using_dma(hsotg)) {
@@ -4013,6 +4154,9 @@ irq_retry:
 
 		/* This interrupt bit is cleared in DXEPINT_EPDISBLD handler */
 	}
+
+	if (gintsts & GINTSTS_EPMIS)
+		dwc2_hsotg_handle_epmis(hsotg);
 
 	if (gintsts & GINTSTS_GINNAKEFF) {
 		dev_info(hsotg->dev, "GINNakEff triggered\n");
