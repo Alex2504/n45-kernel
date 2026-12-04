@@ -130,12 +130,18 @@ static int s5l8900_spi_transfer_one(struct spi_controller *ctlr,
 	if (spi->mode & SPI_CPOL)
 		setup |= SETUP_CPOL;
 
-	/* stopped, then set up with empty FIFOs (openiBoot spi_set_baud/spi_txrx) */
+	/*
+	 * As openiBoot's spi_set_baud() and spi_txrx(): set up while stopped,
+	 * enable, then empty the FIFOs with the enable bit kept on (a disabled
+	 * block drops what is written to its TX FIFO).
+	 */
 	writel(0, s->base + SPI_CONTROL);
 	writel(div, s->base + SPI_CLKDIV);
 	writel(setup, s->base + SPI_SETUP);
 	writel(0, s->base + SPI_PIN);
-	writel(CONTROL_RESET_TX | CONTROL_RESET_RX, s->base + SPI_CONTROL);
+	writel(CONTROL_RUN, s->base + SPI_CONTROL);
+	writel(CONTROL_RUN | CONTROL_RESET_TX, s->base + SPI_CONTROL);
+	writel(CONTROL_RUN | CONTROL_RESET_TX | CONTROL_RESET_RX, s->base + SPI_CONTROL);
 	writel(readl(s->base + SPI_STATUS), s->base + SPI_STATUS);
 
 	while (sent < min(words, S5L8900_SPI_FIFO))
