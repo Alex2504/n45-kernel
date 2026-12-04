@@ -15,6 +15,10 @@
  */
 /dts-v1/;
 
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+
 / {
 	#address-cells = <1>;
 	#size-cells = <1>;
@@ -23,6 +27,33 @@
 
 	aliases {
 		serial0 = &uart0;
+	};
+
+	/*
+	 * Home and the top Sleep/Wake button ("Hold"): pins 0x1606 and 0x1605
+	 * (bank 0x16, GPIO numbers 182 and 181), high while pressed; their
+	 * GPIO interrupts 0x2e and 0x2d (openiBoot hardware/buttons.h). The
+	 * interrupt is given by number: the S5L8900's pin-to-interrupt map
+	 * is not known (pinctrl-s5l8720.c).
+	 */
+	gpio-keys {
+		compatible = "gpio-keys";
+
+		key-home {
+			label = "Home";
+			debounce-interval = <15>;
+			gpios = <&gpio 182 GPIO_ACTIVE_HIGH>;
+			interrupts-extended = <&gpio 0x2e IRQ_TYPE_EDGE_BOTH>;
+			linux,code = <KEY_HOMEPAGE>;
+		};
+
+		key-power {
+			label = "Power";
+			debounce-interval = <15>;
+			gpios = <&gpio 181 GPIO_ACTIVE_HIGH>;
+			interrupts-extended = <&gpio 0x2d IRQ_TYPE_EDGE_BOTH>;
+			linux,code = <KEY_POWER>;
+		};
 	};
 
 	chosen {
@@ -116,6 +147,24 @@
 			interrupt-controller;
 			reg = <0x38e01000 0x1000>;
 			#interrupt-cells = <1>;
+		};
+
+		/*
+		 * GPIO: 25 banks of 8 pins (FSEL at 0x320), and the GPIO
+		 * interrupt controller in the system controller at 0x39a00000
+		 * (registers 0x80-0xff): 7 groups of 32, on VIC lines 0x21,
+		 * 0x20, 0x1f, 3, 2, 1, 0 (openiBoot gpio.c), as on the S5L8720.
+		 */
+		gpio: pinctrl@3e400000 {
+			compatible = "apple,s5l8900-pinctrl";
+			reg = <0x3e400000 0x400>, <0x39a00000 0x100>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			gpio-ranges = <&gpio 0 0 200>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			interrupts-extended = <&vic1 1>, <&vic1 0>, <&vic0 31>,
+					      <&vic0 3>, <&vic0 2>, <&vic0 1>, <&vic0 0>;
 		};
 
 		/*

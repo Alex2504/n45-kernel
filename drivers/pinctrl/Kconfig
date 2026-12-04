@@ -85,7 +85,7 @@ config PINCTRL_APPLE_GPIO
 	  will be called pinctrl-apple-gpio.
 
 config PINCTRL_S5L8720
-	tristate "Samsung/Apple S5L8720 pin controller and GPIO support"
+	tristate "Samsung/Apple S5L8720 and S5L8900 pin controller and GPIO support"
 	depends on ARCH_S5L87XX || COMPILE_TEST
 	depends on OF
 	select PINMUX
@@ -98,7 +98,8 @@ config PINCTRL_S5L8720
 	select IRQ_DOMAIN
 	help
 	  Pin controller, GPIO, and GPIO interrupt controller driver for the
-	  Samsung/Apple S5L8720 SoC, as found in the iPod touch 2nd generation.
+	  Samsung/Apple S5L8720 and S5L8900 SoCs (iPod touch 2nd and 1st
+	  generation).
 	  Supports per-pin muxing via pinmux bindings, pull-up/down bias
 	  configuration, and multi-bank GPIO interrupts across suspend/resume.
 

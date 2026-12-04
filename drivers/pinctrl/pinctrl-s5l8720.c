@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Pin controller, GPIO and GPIO interrupt driver for the Samsung/Apple S5L8720
+ * and S5L8900
  *
  * The controller has banks of eight pins. Each bank has a 0x20-byte register
  * block: CON holds a 4-bit function per pin, DAT the pin levels, and PUNB/PUNC
@@ -11,9 +12,21 @@
  *
  * Interrupts go through a separate controller (GPIOIC) in groups of 32. Each
  * group has level, status, enable and type registers and its own parent
- * interrupt. GPIO interrupt numbers are pin + 24, so pin interrupts start in
- * group 0. Both-edge triggers are emulated with a level trigger whose
+ * interrupt. Both-edge triggers are emulated with a level trigger whose
  * polarity flips every time it fires.
+ *
+ * The two chips differ in (struct s5l87xx_gpio_soc): where FSEL is (and so
+ * the number of banks), where the pull registers are, and how interrupt
+ * numbers relate to pins. On the S5L8720 they are pin + 24. On the S5L8900
+ * the relation is not known beyond a few lines (openiBoot, iDroid: pins
+ * 0x1600-0x1607 are interrupts 0x28-0x2f, 0x1402 is 0x3a, 0x1205 is 0x4d),
+ * so users give the interrupt number itself ("interrupts" in their node,
+ * the pin in "gpios" to read its level), there is no gpio_to_irq, and a
+ * both-edge trigger starts on high: if the line is high already it fires
+ * once at once, then flips, which a reader of the pin's level (gpio-keys)
+ * does not notice. The S5L8900's GPIOIC is in the system controller
+ * (0x39a00000, also the LCD and USB power domains): only its interrupt
+ * registers are touched (openiBoot and iDroid do no start-up sequence).
  */
 
 #include <dt-bindings/pinctrl/apple.h>
@@ -44,12 +57,8 @@
 #define S5L8720_GPIO_BANK_STRIDE	0x20
 #define S5L8720_GPIO_CON		0x00
 #define S5L8720_GPIO_DAT		0x04
-#define S5L8720_GPIO_PUD1		0x0c	/* PUNB: 1 = pull-up enabled */
-#define S5L8720_GPIO_PUD2		0x10	/* PUNC: 1 = pull-down enabled */
-#define S5L8720_GPIO_FSEL		0x1e0
-/* FSEL sits right after the last bank. */
-#define S5L8720_GPIO_NBANKS		(S5L8720_GPIO_FSEL / S5L8720_GPIO_BANK_STRIDE)
-#define S5L8720_GPIO_NPINS		(S5L8720_GPIO_NBANKS * S5L8720_GPIO_PINS_PER_BANK)
+/* FSEL sits right after the last bank: 15 on the S5L8720, 25 on the S5L8900. */
+#define S5L87XX_GPIO_MAX_BANKS		25
 
 #define S5L8720_FSEL_BANK(b)		(((b) & 0x1f) << 16)
 #define S5L8720_FSEL_PIN(p)		(((p) & 0x7) << 8)
@@ -62,7 +71,25 @@
 #define GPIOIC_EN(g)			(0xc0 + (g) * 4)
 #define GPIOIC_TYPE(g)			(0xe0 + (g) * 4)	/* 1: level */
 #define GPIOIC_MAX_GROUPS		7
-#define GPIOIC_PIN_OFFSET		24	/* interrupt number = pin + 24 */
+
+/* what differs between the SoCs */
+struct s5l87xx_gpio_soc {
+	u32 fsel;		/* FSEL's offset, after the last bank */
+	u32 pud1, pud2;		/* pull-up / pull-down enables, in a bank */
+	int irq_pin_offset;	/* interrupt number = pin + this; < 0: not known */
+	bool ic_start;		/* the GPIOIC needs its start-up sequence */
+};
+
+static const struct s5l87xx_gpio_soc s5l8720_soc = {
+	.fsel = 0x1e0, .pud1 = 0x0c, .pud2 = 0x10,	/* PUNB, PUNC */
+	.irq_pin_offset = 24, .ic_start = true,
+};
+
+/* openiBoot plat-s5l8900 gpio.c, hardware/gpio.h, struct GPIORegisters */
+static const struct s5l87xx_gpio_soc s5l8900_soc = {
+	.fsel = 0x320, .pud1 = 0x08, .pud2 = 0x0c,
+	.irq_pin_offset = -1, .ic_start = false,
+};
 
 struct s5l8720_gpio;
 
@@ -73,6 +100,8 @@ struct s5l8720_gpio_group {
 
 struct s5l8720_gpio {
 	struct device *dev;
+	const struct s5l87xx_gpio_soc *soc;
+	unsigned int nbanks, npins;
 	struct pinctrl_dev *pctldev;
 	struct pinctrl_desc pctl_desc;
 	struct gpio_chip chip;
@@ -86,10 +115,10 @@ struct s5l8720_gpio {
 	struct s5l8720_gpio_group groups[GPIOIC_MAX_GROUPS];
 
 	/* saved across a suspend that may cut the SoC's power */
-	u32 con[S5L8720_GPIO_NBANKS];
-	u32 dat[S5L8720_GPIO_NBANKS];
+	u32 con[S5L87XX_GPIO_MAX_BANKS];
+	u32 dat[S5L87XX_GPIO_MAX_BANKS];
 	/* saved +0x08..+0x1c (includes PUNB +0x0c, PUNC +0x10, sleep-state regs) */
-	u32 bankregs[S5L8720_GPIO_NBANKS][6];
+	u32 bankregs[S5L87XX_GPIO_MAX_BANKS][6];
 	u32 ic_level[GPIOIC_MAX_GROUPS], ic_type[GPIOIC_MAX_GROUPS];
 	u32 ic_en[GPIOIC_MAX_GROUPS];
 };
@@ -108,7 +137,7 @@ static void s5l8720_gpio_fsel(struct s5l8720_gpio *sg, unsigned int off,
 	spin_lock_irqsave(&sg->lock, flags);
 	writel(S5L8720_FSEL_BANK(off / S5L8720_GPIO_PINS_PER_BANK) |
 	       S5L8720_FSEL_PIN(off % S5L8720_GPIO_PINS_PER_BANK) | func,
-	       sg->base + S5L8720_GPIO_FSEL);
+	       sg->base + sg->soc->fsel);
 	spin_unlock_irqrestore(&sg->lock, flags);
 }
 
@@ -152,7 +181,7 @@ static int s5l8720_dt_node_to_map(struct pinctrl_dev *pctldev,
 
 		pin = APPLE_PIN(pinfunc);
 		func = APPLE_FUNC(pinfunc);
-		if (pin >= S5L8720_GPIO_NPINS || func == 1 || func > 7) {
+		if (pin >= sg->npins || func == 1 || func > 7) {
 			ret = -EINVAL;
 			goto free_map;
 		}
@@ -198,7 +227,7 @@ static int s5l8720_pinmux_set(struct pinctrl_dev *pctldev, unsigned int func,
 {
 	struct s5l8720_gpio *sg = pinctrl_dev_get_drvdata(pctldev);
 
-	if (group >= S5L8720_GPIO_NPINS || func == 1 || func > 7)
+	if (group >= sg->npins || func == 1 || func > 7)
 		return -EINVAL;
 
 	s5l8720_gpio_fsel(sg, group, func);
@@ -220,8 +249,8 @@ static int s5l8720_pinconf_get(struct pinctrl_dev *pctldev, unsigned int pin,
 	enum pin_config_param param = pinconf_to_config_param(*config);
 	void __iomem *bank = s5l8720_bank(sg, pin);
 	u32 bit = BIT(pin % S5L8720_GPIO_PINS_PER_BANK);
-	bool up = !!(readl(bank + S5L8720_GPIO_PUD1) & bit);
-	bool dn = !!(readl(bank + S5L8720_GPIO_PUD2) & bit);
+	bool up = !!(readl(bank + sg->soc->pud1) & bit);
+	bool dn = !!(readl(bank + sg->soc->pud2) & bit);
 
 	switch (param) {
 	case PIN_CONFIG_BIAS_DISABLE:
@@ -260,26 +289,26 @@ static int s5l8720_pinconf_set(struct pinctrl_dev *pctldev, unsigned int pin,
 		switch (param) {
 		case PIN_CONFIG_BIAS_DISABLE:
 			spin_lock_irqsave(&sg->lock, flags);
-			p1 = readl(bank + S5L8720_GPIO_PUD1) & ~bit;
-			p2 = readl(bank + S5L8720_GPIO_PUD2) & ~bit;
-			writel(p1, bank + S5L8720_GPIO_PUD1);
-			writel(p2, bank + S5L8720_GPIO_PUD2);
+			p1 = readl(bank + sg->soc->pud1) & ~bit;
+			p2 = readl(bank + sg->soc->pud2) & ~bit;
+			writel(p1, bank + sg->soc->pud1);
+			writel(p2, bank + sg->soc->pud2);
 			spin_unlock_irqrestore(&sg->lock, flags);
 			break;
 		case PIN_CONFIG_BIAS_PULL_UP:
 			spin_lock_irqsave(&sg->lock, flags);
-			p1 = readl(bank + S5L8720_GPIO_PUD1) | bit;
-			p2 = readl(bank + S5L8720_GPIO_PUD2) & ~bit;
-			writel(p1, bank + S5L8720_GPIO_PUD1);
-			writel(p2, bank + S5L8720_GPIO_PUD2);
+			p1 = readl(bank + sg->soc->pud1) | bit;
+			p2 = readl(bank + sg->soc->pud2) & ~bit;
+			writel(p1, bank + sg->soc->pud1);
+			writel(p2, bank + sg->soc->pud2);
 			spin_unlock_irqrestore(&sg->lock, flags);
 			break;
 		case PIN_CONFIG_BIAS_PULL_DOWN:
 			spin_lock_irqsave(&sg->lock, flags);
-			p1 = readl(bank + S5L8720_GPIO_PUD1) & ~bit;
-			p2 = readl(bank + S5L8720_GPIO_PUD2) | bit;
-			writel(p1, bank + S5L8720_GPIO_PUD1);
-			writel(p2, bank + S5L8720_GPIO_PUD2);
+			p1 = readl(bank + sg->soc->pud1) & ~bit;
+			p2 = readl(bank + sg->soc->pud2) | bit;
+			writel(p1, bank + sg->soc->pud1);
+			writel(p2, bank + sg->soc->pud2);
 			spin_unlock_irqrestore(&sg->lock, flags);
 			break;
 		default:
@@ -357,6 +386,16 @@ static int s5l8720_gpio_set(struct gpio_chip *chip, unsigned int off, int value)
 
 /* ----------------------------------------------------------- GPIOIC */
 
+/* The pin of a GPIO interrupt, or -1 where that is not known. */
+static int s5l8720_irq_pin(struct s5l8720_gpio *sg, irq_hw_number_t hw)
+{
+	int off = sg->soc->irq_pin_offset;
+
+	if (off < 0 || hw < off || hw - off >= sg->chip.ngpio)
+		return -1;
+	return hw - off;
+}
+
 static void s5l8720_ic_rmw(struct s5l8720_gpio *sg, u32 reg, u32 mask, u32 val)
 {
 	writel((readl(sg->ic + reg) & ~mask) | (val & mask), sg->ic + reg);
@@ -396,6 +435,7 @@ static int s5l8720_irq_set_type(struct irq_data *d, unsigned int type)
 	struct s5l8720_gpio *sg = irq_data_get_irq_chip_data(d);
 	unsigned int g = d->hwirq / 32;
 	u32 bit = BIT(d->hwirq % 32);
+	int pin = s5l8720_irq_pin(sg, d->hwirq);
 	bool level, high, flip = false;
 	unsigned long flags;
 
@@ -413,12 +453,12 @@ static int s5l8720_irq_set_type(struct irq_data *d, unsigned int type)
 		level = false; high = false;
 		break;
 	case IRQ_TYPE_EDGE_BOTH:
-		/* Level trigger on the opposite of the pin's current level. */
-		if (d->hwirq < GPIOIC_PIN_OFFSET ||
-		    d->hwirq - GPIOIC_PIN_OFFSET >= sg->chip.ngpio)
-			return -EINVAL;
+		/*
+		 * Level trigger on the opposite of the pin's current level;
+		 * on high when the pin is not known (see the top).
+		 */
 		level = true;
-		high = !s5l8720_gpio_get(&sg->chip, d->hwirq - GPIOIC_PIN_OFFSET);
+		high = pin < 0 || !s5l8720_gpio_get(&sg->chip, pin);
 		flip = true;
 		break;
 	default:
@@ -426,10 +466,8 @@ static int s5l8720_irq_set_type(struct irq_data *d, unsigned int type)
 	}
 
 	/* An interrupt pin has to be an input to see its level change. */
-	if (d->hwirq >= GPIOIC_PIN_OFFSET &&
-	    d->hwirq - GPIOIC_PIN_OFFSET < sg->chip.ngpio)
-		s5l8720_gpio_fsel(sg, d->hwirq - GPIOIC_PIN_OFFSET,
-				  S5L8720_FUNC_INPUT);
+	if (pin >= 0)
+		s5l8720_gpio_fsel(sg, pin, S5L8720_FUNC_INPUT);
 
 	raw_spin_lock_irqsave(&sg->irq_lock, flags);
 	s5l8720_ic_rmw(sg, GPIOIC_TYPE(g), bit, level ? bit : 0);
@@ -492,9 +530,9 @@ static const struct irq_domain_ops s5l8720_irq_ops = {
 static int s5l8720_gpio_to_irq(struct gpio_chip *chip, unsigned int off)
 {
 	struct s5l8720_gpio *sg = gpiochip_get_data(chip);
-	unsigned int hw = off + GPIOIC_PIN_OFFSET;
+	unsigned int hw = off + sg->soc->irq_pin_offset;
 
-	if (!sg->domain || hw >= sg->ngroups * 32)
+	if (!sg->domain || sg->soc->irq_pin_offset < 0 || hw >= sg->ngroups * 32)
 		return -ENXIO;
 	return irq_create_mapping(sg->domain, hw);
 }
@@ -529,7 +567,8 @@ static int s5l8720_gpio_irq_init(struct platform_device *pdev,
 	sg->ngroups = n;
 	raw_spin_lock_init(&sg->irq_lock);
 
-	s5l8720_ic_start(dev, sg);
+	if (sg->soc->ic_start)
+		s5l8720_ic_start(dev, sg);
 
 	for (g = 0; g < sg->ngroups; g++) {
 		writel(0, sg->ic + GPIOIC_EN(g));
@@ -571,16 +610,16 @@ static int s5l8720_pinctrl_register(struct platform_device *pdev,
 	unsigned int i;
 	int ret;
 
-	pins = devm_kmalloc_array(&pdev->dev, S5L8720_GPIO_NPINS,
+	pins = devm_kmalloc_array(&pdev->dev, sg->npins,
 				  sizeof(*pins), GFP_KERNEL);
-	pin_names = devm_kmalloc_array(&pdev->dev, S5L8720_GPIO_NPINS,
+	pin_names = devm_kmalloc_array(&pdev->dev, sg->npins,
 				       sizeof(*pin_names), GFP_KERNEL);
-	pin_nums = devm_kmalloc_array(&pdev->dev, S5L8720_GPIO_NPINS,
+	pin_nums = devm_kmalloc_array(&pdev->dev, sg->npins,
 				      sizeof(*pin_nums), GFP_KERNEL);
 	if (!pins || !pin_names || !pin_nums)
 		return -ENOMEM;
 
-	for (i = 0; i < S5L8720_GPIO_NPINS; i++) {
+	for (i = 0; i < sg->npins; i++) {
 		pins[i].number = i;
 		pins[i].name = devm_kasprintf(&pdev->dev, GFP_KERNEL, "PIN%u", i);
 		if (!pins[i].name)
@@ -592,7 +631,7 @@ static int s5l8720_pinctrl_register(struct platform_device *pdev,
 
 	sg->pctl_desc.name = dev_name(&pdev->dev);
 	sg->pctl_desc.pins = pins;
-	sg->pctl_desc.npins = S5L8720_GPIO_NPINS;
+	sg->pctl_desc.npins = sg->npins;
 	sg->pctl_desc.pctlops = &s5l8720_pinctrl_ops;
 	sg->pctl_desc.pmxops = &s5l8720_pinmux_ops;
 	sg->pctl_desc.confops = &s5l8720_pinconf_ops;
@@ -603,7 +642,7 @@ static int s5l8720_pinctrl_register(struct platform_device *pdev,
 	if (ret)
 		return dev_err_probe(&pdev->dev, ret, "pinctrl init failed\n");
 
-	for (i = 0; i < S5L8720_GPIO_NPINS; i++) {
+	for (i = 0; i < sg->npins; i++) {
 		ret = pinctrl_generic_add_group(sg->pctldev, pins[i].name,
 						pin_nums + i, 1, sg);
 		if (ret < 0)
@@ -612,7 +651,7 @@ static int s5l8720_pinctrl_register(struct platform_device *pdev,
 
 	for (i = 0; i < ARRAY_SIZE(pinmux_funcs); i++) {
 		ret = pinmux_generic_add_function(sg->pctldev, pinmux_funcs[i],
-						  pin_names, S5L8720_GPIO_NPINS,
+						  pin_names, sg->npins,
 						  sg);
 		if (ret < 0)
 			return ret;
@@ -631,6 +670,9 @@ static int s5l8720_gpio_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	sg->dev = &pdev->dev;
+	sg->soc = of_device_get_match_data(&pdev->dev);
+	sg->nbanks = sg->soc->fsel / S5L8720_GPIO_BANK_STRIDE;
+	sg->npins = sg->nbanks * S5L8720_GPIO_PINS_PER_BANK;
 	sg->base = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(sg->base))
 		return PTR_ERR(sg->base);
@@ -642,7 +684,7 @@ static int s5l8720_gpio_probe(struct platform_device *pdev)
 	sg->chip.parent = &pdev->dev;
 	sg->chip.owner = THIS_MODULE;
 	sg->chip.base = -1;
-	sg->chip.ngpio = S5L8720_GPIO_NPINS;
+	sg->chip.ngpio = sg->npins;
 	sg->chip.request = gpiochip_generic_request;
 	sg->chip.free = gpiochip_generic_free;
 	sg->chip.set_config = gpiochip_generic_config;
@@ -657,7 +699,8 @@ static int s5l8720_gpio_probe(struct platform_device *pdev)
 		ret = s5l8720_gpio_irq_init(pdev, sg);
 		if (ret)
 			return ret;
-		sg->chip.to_irq = s5l8720_gpio_to_irq;
+		if (sg->soc->irq_pin_offset >= 0)
+			sg->chip.to_irq = s5l8720_gpio_to_irq;
 	}
 
 	ret = s5l8720_pinctrl_register(pdev, sg);
@@ -698,7 +741,7 @@ static int s5l8720_gpio_suspend_noirq(struct device *dev)
 	struct s5l8720_gpio *sg = dev_get_drvdata(dev);
 	unsigned int b, g;
 
-	for (b = 0; b < S5L8720_GPIO_NBANKS; b++) {
+	for (b = 0; b < sg->nbanks; b++) {
 		void __iomem *bank = sg->base + b * S5L8720_GPIO_BANK_STRIDE;
 		unsigned int r;
 
@@ -721,7 +764,7 @@ static int s5l8720_gpio_resume_noirq(struct device *dev)
 	unsigned int b, p, g;
 	bool lost = false;
 
-	for (b = 0; b < S5L8720_GPIO_NBANKS; b++) {
+	for (b = 0; b < sg->nbanks; b++) {
 		u32 now = readl(sg->base + b * S5L8720_GPIO_BANK_STRIDE + S5L8720_GPIO_CON);
 
 		if (now == sg->con[b])
@@ -746,7 +789,8 @@ static int s5l8720_gpio_resume_noirq(struct device *dev)
 	 * the test.
 	 */
 	if (lost && sg->ic) {
-		s5l8720_ic_start(dev, sg);
+		if (sg->soc->ic_start)
+			s5l8720_ic_start(dev, sg);
 		for (g = 0; g < sg->ngroups; g++) {
 			writel(0, sg->ic + GPIOIC_EN(g));
 			writel(sg->ic_level[g], sg->ic + GPIOIC_LEVEL(g));
@@ -765,8 +809,9 @@ static const struct dev_pm_ops s5l8720_gpio_pm_ops = {
 };
 
 static const struct of_device_id s5l8720_gpio_of_match[] = {
-	{ .compatible = "apple,s5l8720-pinctrl" },
-	{ .compatible = "apple,s5l8720-gpio" },
+	{ .compatible = "apple,s5l8720-pinctrl", .data = &s5l8720_soc },
+	{ .compatible = "apple,s5l8720-gpio", .data = &s5l8720_soc },
+	{ .compatible = "apple,s5l8900-pinctrl", .data = &s5l8900_soc },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, s5l8720_gpio_of_match);
@@ -782,5 +827,5 @@ static struct platform_driver s5l8720_gpio_driver = {
 };
 module_platform_driver(s5l8720_gpio_driver);
 
-MODULE_DESCRIPTION("Samsung/Apple S5L8720 pinctrl and GPIO controller");
+MODULE_DESCRIPTION("Samsung/Apple S5L8720/S5L8900 pinctrl and GPIO controller");
 MODULE_LICENSE("GPL");

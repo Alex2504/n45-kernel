@@ -72,3 +72,7 @@ CONFIG_POWER_RESET=y
 CONFIG_POWER_RESET_SYSCON=y
 # input events (/dev/input/event*): n72-ui reads touch and buttons there
 CONFIG_INPUT_EVDEV=y
+# GPIO, GPIO interrupts, and the Home and Sleep/Wake buttons
+CONFIG_PINCTRL=y
+CONFIG_PINCTRL_S5L8720=y
+CONFIG_KEYBOARD_GPIO=y
