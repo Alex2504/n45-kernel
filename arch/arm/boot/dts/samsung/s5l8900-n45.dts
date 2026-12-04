@@ -217,6 +217,41 @@
 		};
 
 		/*
+		 * SPI2: the Zephyr2 multi-touch controller (openiBoot
+		 * multitouch-z2.c, CONFIG_IPOD_TOUCH_1G). Chip select pin
+		 * 0x1804; clock gate 0x2f, left on by iBoot. The bus clock is
+		 * NCLK / divider (chip ID SPI clock type 2).
+		 */
+		spi2: spi@3d200000 {
+			compatible = "apple,s5l8900-spi";
+			reg = <0x3d200000 0x100>;
+			interrupt-parent = <&vic0>;
+			interrupts = <11>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			clocks = <&nclk>;
+			cs-gpios = <&gpio 196 GPIO_ACTIVE_LOW>;
+
+			/*
+			 * Zephyr2, SPI mode 3, 83 kHz for commands and 4.5 MHz
+			 * for the firmware. Power: pin 0x701 (GPIO 57), high =
+			 * on. Reset: pin 0x606 (GPIO 54), low = in reset. Data
+			 * ready: GPIO interrupt 0x9b (pin not known).
+			 */
+			touchscreen@0 {
+				compatible = "apple,n45-multitouch";
+				reg = <0>;
+				spi-max-frequency = <4500000>;
+				spi-cpol;
+				spi-cpha;
+				spi-cs-setup-delay-ns = <10000>;
+				spi-cs-hold-delay-ns = <10000>;
+				interrupts-extended = <&gpio 0x9b IRQ_TYPE_LEVEL_LOW>;
+				reset-gpios = <&gpio 54 GPIO_ACTIVE_LOW>;
+			};
+		};
+
+		/*
 		 * Watchdog. Writing 0x100000 (enable, no divider) to its control
 		 * register resets the SoC at once, as openiBoot's Reboot() does;
 		 * LLB and iBoot then start again (and stay in recovery mode when

@@ -76,3 +76,7 @@ CONFIG_INPUT_EVDEV=y
 CONFIG_PINCTRL=y
 CONFIG_PINCTRL_S5L8720=y
 CONFIG_KEYBOARD_GPIO=y
+# SPI2 (touchscreen); spidev for raw access from userspace during bring-up
+CONFIG_SPI=y
+CONFIG_SPI_S5L8900=y
+CONFIG_SPI_SPIDEV=y

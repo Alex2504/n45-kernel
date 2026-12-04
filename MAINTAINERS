@@ -2724,6 +2724,7 @@ F:	Documentation/devicetree/bindings/sound/apple,s5l8720-*.yaml
 F:	Documentation/devicetree/bindings/sound/cirrus,cs42l58.yaml
 F:	Documentation/devicetree/bindings/sound/ti,lm48821.yaml
 F:	Documentation/devicetree/bindings/spi/apple,s5l8720-spi.yaml
+F:	Documentation/devicetree/bindings/spi/apple,s5l8900-spi.yaml
 F:	Documentation/devicetree/bindings/timer/samsung,s5l8720-timer.yaml
 F:	Documentation/devicetree/bindings/watchdog/apple,s5l8720-wdt.yaml
 F:	arch/arm/boot/dts/samsung/s5l8720-n72.dts
@@ -2746,6 +2747,7 @@ F:	drivers/regulator/apple-n72-pmu-regulator.c
 F:	drivers/rtc/rtc-apple-n72-pmu.c
 F:	drivers/soc/apple/n72-corev.c
 F:	drivers/spi/spi-s5l8720.c
+F:	drivers/spi/spi-s5l8900.c
 F:	drivers/video/backlight/apple-n72-pmu-backlight.c
 F:	drivers/watchdog/s5l8720_wdt.c
 F:	include/linux/mfd/apple-n72-pmu.h
