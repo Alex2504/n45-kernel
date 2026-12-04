@@ -70,3 +70,5 @@ CONFIG_BATTERY_APPLE_N45_PMU=y
 CONFIG_MFD_SYSCON=y
 CONFIG_POWER_RESET=y
 CONFIG_POWER_RESET_SYSCON=y
+# input events (/dev/input/event*): n72-ui reads touch and buttons there
+CONFIG_INPUT_EVDEV=y
